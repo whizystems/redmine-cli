@@ -463,9 +463,9 @@ async fn golden_time_list_json_item_fields() {
 
 #[test]
 fn golden_error_missing_credentials_json() {
+    let temp = tempfile::tempdir().unwrap();
     let mut cmd = get_binary();
-    cmd.env("APPDATA", std::env::temp_dir())
-        .env("LOCALAPPDATA", std::env::temp_dir())
+    cmd.env("RDM_CONFIG_DIR", temp.path())
         .env_remove("REDMINE_URL")
         .env_remove("REDMINE_API_KEY")
         .args(["--format", "json"])

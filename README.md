@@ -125,7 +125,11 @@ export REDMINE_API_KEY=your-api-key
 **Option B: Create a profile**
 
 ```bash
-rdm profile add --name work --url https://redmine.example.com --api-key your-api-key
+rdm profile add --name work --url https://redmine.example.com
+# Prompts for the API key (hidden input). Non-interactive alternatives:
+#   REDMINE_API_KEY=... rdm profile add --name work --url ...
+#   your-secret-source | rdm profile add --name work --url ... --api-key-stdin
+# Avoid --api-key <key>: it lands in shell history and the process list.
 ```
 
 ### 2. Test the connection
@@ -274,8 +278,8 @@ Profiles are stored in the configuration file and allow managing multiple Redmin
 
 ```bash
 # Add profiles
-rdm profile add --name work --url https://work.redmine.com --api-key key1
-rdm profile add --name personal --url https://personal.redmine.com --api-key key2
+rdm profile add --name work --url https://work.redmine.com          # prompts for the key
+rdm profile add --name personal --url https://personal.redmine.com  # prompts for the key
 
 # Switch between profiles
 rdm profile use personal
@@ -289,6 +293,8 @@ rdm profile list
 1. CLI flags (`--url`, `--api-key`)
 2. Environment variables (`REDMINE_URL`, `REDMINE_API_KEY`)
 3. Config file (active profile)
+
+The config file lives in the platform config directory; set `RDM_CONFIG_DIR` to use a different directory.
 
 ## Output Formats
 

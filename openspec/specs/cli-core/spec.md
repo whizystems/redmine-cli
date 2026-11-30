@@ -111,7 +111,7 @@ The CLI SHALL load configuration in this order (first wins):
 
 ### Requirement: Profile Management
 The CLI SHALL support multiple named profiles stored in a config file with commands:
-- `profile add --name <name> --url <url> --api-key <key>`
+- `profile add --name <name> --url <url> [--api-key <key> | --api-key-stdin]` - the key is resolved from `--api-key-stdin`, then `--api-key` / `REDMINE_API_KEY`, then a hidden interactive prompt
 - `profile use <name>` - set active profile
 - `profile list` - list all profiles
 - `profile delete --name <name>`
@@ -120,6 +120,14 @@ The CLI SHALL support multiple named profiles stored in a config file with comma
 #### Scenario: Adding a new profile
 - **WHEN** `rdm profile add --name work --url https://redmine.example.com --api-key xxx` is executed
 - **THEN** a new profile named "work" is saved to the config file
+
+#### Scenario: Adding a profile without the key on the command line
+- **WHEN** `rdm profile add --name work --url https://redmine.example.com` is executed without `--api-key`
+- **THEN** the CLI uses `REDMINE_API_KEY` if set, otherwise prompts for the key with hidden input when stdin is a terminal, otherwise fails with a validation error
+
+#### Scenario: Reading the key from stdin
+- **WHEN** `rdm profile add --name work --url https://redmine.example.com --api-key-stdin` is executed with the key piped on stdin
+- **THEN** the first line of stdin (trimmed) is used as the API key
 
 #### Scenario: Switching active profile
 - **WHEN** `rdm profile use work` is executed

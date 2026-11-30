@@ -1,10 +1,12 @@
 //! Profile management commands.
 
+use std::io::{BufRead, IsTerminal};
+
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
 use crate::config::{Config, ConfigPaths, Profile, ProfileStore};
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::output::{markdown::markdown_table, MarkdownOutput, Meta};
 
 #[derive(Debug, Subcommand)]
@@ -27,9 +29,15 @@ pub struct ProfileAdd {
     /// Redmine server URL.
     #[arg(long)]
     pub url: String,
-    /// API key.
+    /// API key. Avoid passing it here: command-line arguments end up in shell
+    /// history and the process list. Omit it to be prompted (hidden input), or
+    /// use REDMINE_API_KEY or --api-key-stdin.
+    #[arg(long, env = "REDMINE_API_KEY", hide_env_values = true)]
+    pub api_key: Option<String>,
+    /// Read the API key from the first line of stdin (takes precedence over
+    /// --api-key and REDMINE_API_KEY).
     #[arg(long)]
-    pub api_key: String,
+    pub api_key_stdin: bool,
 }
 
 #[derive(Debug, Args)]
@@ -106,7 +114,7 @@ impl MarkdownOutput for ProfileList {
 
         if self.profiles.is_empty() {
             output.push_str("*No profiles configured*\n\n");
-            output.push_str("Use `rdm profile add --name <name> --url <url> --api-key <key>` to add a profile.\n");
+            output.push_str("Use `rdm profile add --name <name> --url <url>` to add a profile (you will be prompted for the API key).\n");
             return output;
         }
 
@@ -168,10 +176,11 @@ impl MarkdownOutput for ConfigInfo {
 
 /// Execute profile add command.
 pub fn add_profile(args: &ProfileAdd, paths: &ConfigPaths) -> Result<ProfileAdded> {
+    let api_key = resolve_api_key(args)?;
     let mut store = ProfileStore::load(&paths.config_file)?;
     let is_first = store.profiles.is_empty();
 
-    store.add(Profile::new(&args.name, &args.url, &args.api_key));
+    store.add(Profile::new(&args.name, &args.url, &api_key));
     store.save(&paths.config_file)?;
 
     Ok(ProfileAdded {
@@ -179,6 +188,42 @@ pub fn add_profile(args: &ProfileAdd, paths: &ConfigPaths) -> Result<ProfileAdde
         url: args.url.clone(),
         is_active: is_first,
     })
+}
+
+/// Resolve the API key for `profile add`: `--api-key-stdin`, then `--api-key` /
+/// `REDMINE_API_KEY`, then a hidden prompt when stdin is a terminal.
+fn resolve_api_key(args: &ProfileAdd) -> Result<String> {
+    let stdin = std::io::stdin();
+    let key = if args.api_key_stdin {
+        read_first_line(stdin.lock())?
+    } else if let Some(key) = &args.api_key {
+        key.clone()
+    } else if stdin.is_terminal() {
+        rpassword::prompt_password("Redmine API key: ")
+            .map_err(|e| AppError::validation(format!("Failed to read API key: {e}")))?
+    } else {
+        return Err(AppError::validation_with_hint(
+            "No API key provided",
+            "Run in a terminal to be prompted, set REDMINE_API_KEY, or pipe it with --api-key-stdin",
+        ));
+    };
+    normalize_api_key(&key)
+}
+
+fn read_first_line(mut reader: impl BufRead) -> Result<String> {
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|e| AppError::validation(format!("Failed to read API key from stdin: {e}")))?;
+    Ok(line)
+}
+
+fn normalize_api_key(key: &str) -> Result<String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(AppError::validation("API key must not be empty"));
+    }
+    Ok(key.to_string())
 }
 
 /// Execute profile use command.
@@ -238,5 +283,27 @@ pub fn show_config(config: &Config) -> ConfigInfo {
         api_key_redacted: config.redacted_api_key(),
         source: source.to_string(),
         profile_name: config.profile_name.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_first_line_takes_only_first_line() {
+        let line = read_first_line("key123\nignored\n".as_bytes()).unwrap();
+        assert_eq!(normalize_api_key(&line).unwrap(), "key123");
+    }
+
+    #[test]
+    fn normalize_trims_crlf_and_whitespace() {
+        assert_eq!(normalize_api_key("  abc\r\n").unwrap(), "abc");
+    }
+
+    #[test]
+    fn normalize_rejects_empty() {
+        assert!(normalize_api_key(" \n").is_err());
+        assert!(normalize_api_key("").is_err());
     }
 }
