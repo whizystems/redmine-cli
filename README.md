@@ -127,7 +127,7 @@ export REDMINE_API_KEY=your-api-key
 ```bash
 rdm profile add --name work --url https://redmine.example.com
 # Prompts for the API key (hidden input). Non-interactive alternatives:
-#   REDMINE_API_KEY=... rdm profile add --name work --url ...
+#   with REDMINE_API_KEY already set (e.g. by a secret manager): rdm profile add --name work --url ...
 #   your-secret-source | rdm profile add --name work --url ... --api-key-stdin
 # Avoid --api-key <key>: it lands in shell history and the process list.
 ```

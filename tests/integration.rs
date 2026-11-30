@@ -632,6 +632,18 @@ fn test_profile_add_api_key_from_env() {
 }
 
 #[test]
+fn test_profile_add_global_api_key() {
+    let temp = tempfile::tempdir().unwrap();
+    profile_cmd(temp.path())
+        .args(["--api-key", "globalkey0123456789"])
+        .args(profile_add_args())
+        .write_stdin("")
+        .assert()
+        .success();
+    assert_profile_key(temp.path(), "globalkey0123456789");
+}
+
+#[test]
 fn test_profile_add_without_key_non_interactive_fails() {
     let temp = tempfile::tempdir().unwrap();
     profile_cmd(temp.path())

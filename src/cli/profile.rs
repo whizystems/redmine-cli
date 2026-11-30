@@ -175,8 +175,22 @@ impl MarkdownOutput for ConfigInfo {
 }
 
 /// Execute profile add command.
-pub fn add_profile(args: &ProfileAdd, paths: &ConfigPaths) -> Result<ProfileAdded> {
-    let api_key = resolve_api_key(args)?;
+///
+/// `global_api_key` is the top-level `rdm --api-key` value, which clap keeps
+/// separate from the subcommand's own `--api-key`.
+pub fn add_profile(
+    args: &ProfileAdd,
+    global_api_key: Option<&str>,
+    paths: &ConfigPaths,
+) -> Result<ProfileAdded> {
+    let stdin = std::io::stdin();
+    let api_key = resolve_api_key(
+        args,
+        global_api_key,
+        stdin.lock(),
+        stdin.is_terminal(),
+        || rpassword::prompt_password("Redmine API key: "),
+    )?;
     let mut store = ProfileStore::load(&paths.config_file)?;
     let is_first = store.profiles.is_empty();
 
@@ -191,16 +205,21 @@ pub fn add_profile(args: &ProfileAdd, paths: &ConfigPaths) -> Result<ProfileAdde
 }
 
 /// Resolve the API key for `profile add`: `--api-key-stdin`, then `--api-key` /
-/// `REDMINE_API_KEY`, then a hidden prompt when stdin is a terminal.
-fn resolve_api_key(args: &ProfileAdd) -> Result<String> {
-    let stdin = std::io::stdin();
+/// `REDMINE_API_KEY` (subcommand or global position), then `prompt` when
+/// stdin is a terminal.
+fn resolve_api_key(
+    args: &ProfileAdd,
+    global_api_key: Option<&str>,
+    stdin: impl BufRead,
+    stdin_is_terminal: bool,
+    prompt: impl FnOnce() -> std::io::Result<String>,
+) -> Result<String> {
     let key = if args.api_key_stdin {
-        read_first_line(stdin.lock())?
-    } else if let Some(key) = &args.api_key {
-        key.clone()
-    } else if stdin.is_terminal() {
-        rpassword::prompt_password("Redmine API key: ")
-            .map_err(|e| AppError::validation(format!("Failed to read API key: {e}")))?
+        read_first_line(stdin)?
+    } else if let Some(key) = args.api_key.as_deref().or(global_api_key) {
+        key.to_string()
+    } else if stdin_is_terminal {
+        prompt().map_err(|e| AppError::validation(format!("Failed to read API key: {e}")))?
     } else {
         return Err(AppError::validation_with_hint(
             "No API key provided",
@@ -299,6 +318,97 @@ mod tests {
     #[test]
     fn normalize_trims_crlf_and_whitespace() {
         assert_eq!(normalize_api_key("  abc\r\n").unwrap(), "abc");
+    }
+
+    fn add_args(api_key: Option<&str>, api_key_stdin: bool) -> ProfileAdd {
+        ProfileAdd {
+            name: "work".into(),
+            url: "https://redmine.example.com".into(),
+            api_key: api_key.map(Into::into),
+            api_key_stdin,
+        }
+    }
+
+    fn no_prompt() -> std::io::Result<String> {
+        panic!("prompt must not be called")
+    }
+
+    #[test]
+    fn resolve_prompts_on_terminal_when_no_key_given() {
+        let key = resolve_api_key(&add_args(None, false), None, "".as_bytes(), true, || {
+            Ok("prompted-key\n".into())
+        })
+        .unwrap();
+        assert_eq!(key, "prompted-key");
+    }
+
+    #[test]
+    fn resolve_reports_prompt_failure() {
+        let err = resolve_api_key(&add_args(None, false), None, "".as_bytes(), true, || {
+            Err(std::io::Error::other("no tty"))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("Failed to read API key"));
+    }
+
+    #[test]
+    fn resolve_rejects_empty_prompt_input() {
+        let res = resolve_api_key(&add_args(None, false), None, "".as_bytes(), true, || {
+            Ok("\n".into())
+        });
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn resolve_uses_global_api_key() {
+        let key = resolve_api_key(
+            &add_args(None, false),
+            Some("global-key"),
+            "".as_bytes(),
+            true,
+            no_prompt,
+        )
+        .unwrap();
+        assert_eq!(key, "global-key");
+    }
+
+    #[test]
+    fn resolve_prefers_subcommand_key_over_global() {
+        let key = resolve_api_key(
+            &add_args(Some("sub-key"), false),
+            Some("global-key"),
+            "".as_bytes(),
+            true,
+            no_prompt,
+        )
+        .unwrap();
+        assert_eq!(key, "sub-key");
+    }
+
+    #[test]
+    fn resolve_stdin_takes_precedence() {
+        let key = resolve_api_key(
+            &add_args(Some("sub-key"), true),
+            Some("global-key"),
+            "stdin-key\n".as_bytes(),
+            true,
+            no_prompt,
+        )
+        .unwrap();
+        assert_eq!(key, "stdin-key");
+    }
+
+    #[test]
+    fn resolve_without_key_or_terminal_fails() {
+        let err = resolve_api_key(
+            &add_args(None, false),
+            None,
+            "".as_bytes(),
+            false,
+            no_prompt,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("No API key provided"));
     }
 
     #[test]
