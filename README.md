@@ -82,7 +82,7 @@ The skill helps agents choose the right `rdm` commands for common Redmine workfl
 
 `rdm mcp` runs an [MCP](https://modelcontextprotocol.io) server over stdio, so MCP clients without a shell (Claude Desktop / Cowork) can use Redmine too. Every command is exposed as a tool (`issue_list`, `issue_update`, `time_create`, `issue_relation_add`, ...) with the same flags as the CLI. Profile/config management is not exposed. Each tool accepts an optional `format` (`markdown` default, or `json`).
 
-Credentials resolve exactly like the CLI: `--url`/`--api-key`, `REDMINE_URL`/`REDMINE_API_KEY`, or the active profile (`rdm profile add ...`).
+Credentials resolve exactly like the CLI: `--url`/`--api-key`, `--profile`/`REDMINE_PROFILE`, `REDMINE_URL`/`REDMINE_API_KEY`, or the active profile (`rdm profile add ...`). They are fixed for the server process, so run one `rdm mcp --profile <name>` server per instance.
 
 ### Claude Desktop / Cowork
 
@@ -291,13 +291,20 @@ rdm profile use personal
 
 # List profiles
 rdm profile list
+
+# Use a profile for one command, without changing the active profile
+rdm --profile work issue list
+REDMINE_PROFILE=work rdm issue list
 ```
 
 ### Configuration Precedence
 
 1. CLI flags (`--url`, `--api-key`)
-2. Environment variables (`REDMINE_URL`, `REDMINE_API_KEY`)
-3. Config file (active profile)
+2. Selected profile (`--profile <name>`, `REDMINE_PROFILE`)
+3. Environment variables (`REDMINE_URL`, `REDMINE_API_KEY`)
+4. Config file (active profile)
+
+URL and API key resolve independently, e.g. `--url` with `--profile work` uses the given URL and `work`'s API key. An unknown `--profile` name is an error.
 
 The config file lives in the platform config directory; set `RDM_CONFIG_DIR` to use a different directory.
 

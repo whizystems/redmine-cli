@@ -49,13 +49,19 @@ pub struct Cli {
     )]
     pub format: OutputFormat,
 
-    /// Redmine server URL (overrides env/config).
-    #[arg(long, env = "REDMINE_URL", global = true)]
+    /// Redmine server URL (overrides --profile, REDMINE_URL and the active profile).
+    // No clap `env`: the loader reads REDMINE_URL itself so that --profile
+    // can rank above the env var but below this flag.
+    #[arg(long, global = true)]
     pub url: Option<String>,
 
-    /// Redmine API key (overrides env/config).
-    #[arg(long, env = "REDMINE_API_KEY", global = true)]
+    /// Redmine API key (overrides --profile, REDMINE_API_KEY and the active profile).
+    #[arg(long, global = true)]
     pub api_key: Option<String>,
+
+    /// Use this profile for this command only, without changing the active profile.
+    #[arg(long, env = "REDMINE_PROFILE", global = true)]
+    pub profile: Option<String>,
 
     /// Enable debug output to stderr.
     #[arg(long, global = true)]

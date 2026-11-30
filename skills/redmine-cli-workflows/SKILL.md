@@ -78,8 +78,11 @@ Core command groups:
 Configuration precedence:
 
 1. `--url`, `--api-key`
-2. `REDMINE_URL`, `REDMINE_API_KEY`
-3. active profile in config
+2. `--profile <name>`, `REDMINE_PROFILE` (one command only; active profile unchanged)
+3. `REDMINE_URL`, `REDMINE_API_KEY`
+4. active profile in config
+
+To read from another instance, prefer `rdm --profile <name> ...` over `profile use`, which changes shared state.
 
 Use markdown by default for human summaries. Use JSON for selection, branching, pagination, or pipelines.
 

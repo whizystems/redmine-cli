@@ -128,13 +128,11 @@ impl ProfileStore {
     }
 
     /// Get a profile by name.
-    #[allow(dead_code)]
     pub fn get(&self, name: &str) -> Option<&Profile> {
         self.profiles.get(name)
     }
 
     /// List all profile names.
-    #[allow(dead_code)]
     pub fn list(&self) -> Vec<&str> {
         self.profiles.keys().map(|s| s.as_str()).collect()
     }

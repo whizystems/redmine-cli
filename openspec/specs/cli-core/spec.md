@@ -97,13 +97,29 @@ The CLI SHALL NOT prompt for input unless the `--interactive` flag is provided.
 ### Requirement: Configuration Precedence
 The CLI SHALL load configuration in this order (first wins):
 1. CLI flags (`--url`, `--api-key`)
-2. Environment variables (`REDMINE_URL`, `REDMINE_API_KEY`)
-3. Active profile from config file
-4. Error if credentials not found
+2. Selected profile (`--profile <name>` or `REDMINE_PROFILE`)
+3. Environment variables (`REDMINE_URL`, `REDMINE_API_KEY`)
+4. Active profile from config file
+5. Error if credentials not found
+
+Each value (URL, API key) resolves independently, so a higher tier may override one value and leave the other to a lower tier.
 
 #### Scenario: CLI flags override environment variables
 - **WHEN** both `--url` flag and `REDMINE_URL` env var are set
 - **THEN** the CLI uses the value from the flag
+
+#### Scenario: Selected profile applies to one command only
+- **WHEN** `--profile other` is passed and the active profile is `work`
+- **THEN** the command uses the `other` profile's URL and API key
+- **AND** the active profile remains `work`
+
+#### Scenario: Selected profile overrides environment variables
+- **WHEN** `--profile other` is passed and `REDMINE_URL`/`REDMINE_API_KEY` are set
+- **THEN** the CLI uses the `other` profile's values
+
+#### Scenario: Unknown selected profile
+- **WHEN** `--profile` names a profile that does not exist
+- **THEN** the CLI fails with `CONFIG_ERROR` listing the available profiles, without falling back to other credentials
 
 #### Scenario: Environment variables override config file
 - **WHEN** `REDMINE_URL` env var is set and config file has different URL

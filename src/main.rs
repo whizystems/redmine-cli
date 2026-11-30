@@ -56,7 +56,7 @@ async fn run(cli: Cli) -> Result<ExitCode, AppError> {
             print_error(&e, format);
             return Ok(e.exit_code().into());
         }
-        mcp::serve(cli.url.clone(), cli.api_key.clone())
+        mcp::serve(cli.url.clone(), cli.api_key.clone(), cli.profile.clone())
             .await
             .map_err(|e| AppError::network(format!("MCP server I/O error: {e}")))?;
         return Ok(ExitCode::SUCCESS);
@@ -68,7 +68,12 @@ async fn run(cli: Cli) -> Result<ExitCode, AppError> {
     }
 
     // Load config for commands that need it
-    let config = match load_config(cli.url.as_deref(), cli.api_key.as_deref(), &paths) {
+    let config = match load_config(
+        cli.url.as_deref(),
+        cli.api_key.as_deref(),
+        cli.profile.as_deref(),
+        &paths,
+    ) {
         Ok(c) => c,
         Err(e) => {
             print_error(&e, format);
