@@ -32,8 +32,16 @@ const EXCLUDED_COMMANDS: &[&str] = &["profile", "config", "mcp", "help"];
 
 /// Global CLI args that are fixed by the server process, not per tool call.
 const GLOBAL_ARGS: &[&str] = &[
-    "format", "url", "api_key", "debug", "dry_run", "help", "version",
+    "format", "url", "api_key", "profile", "debug", "dry_run", "help", "version",
 ];
+
+/// Credential overrides fixed for the server process (from `rdm mcp` flags).
+#[derive(Clone, Copy, Default)]
+struct Credentials<'a> {
+    url: Option<&'a str>,
+    api_key: Option<&'a str>,
+    profile: Option<&'a str>,
+}
 
 /// A tool derived from a clap leaf subcommand.
 struct Tool {
@@ -46,7 +54,16 @@ struct Tool {
 }
 
 /// Run the MCP server on stdin/stdout until stdin closes.
-pub async fn serve(url: Option<String>, api_key: Option<String>) -> std::io::Result<()> {
+pub async fn serve(
+    url: Option<String>,
+    api_key: Option<String>,
+    profile: Option<String>,
+) -> std::io::Result<()> {
+    let creds = Credentials {
+        url: url.as_deref(),
+        api_key: api_key.as_deref(),
+        profile: profile.as_deref(),
+    };
     let tools = collect_tools();
     let mut stdin = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
@@ -57,7 +74,7 @@ pub async fn serve(url: Option<String>, api_key: Option<String>) -> std::io::Res
             continue;
         }
         let response = match serde_json::from_str::<Value>(line) {
-            Ok(msg) => handle_message(&msg, &tools, url.as_deref(), api_key.as_deref()).await,
+            Ok(msg) => handle_message(&msg, &tools, creds).await,
             Err(e) => Some(error_response(
                 Value::Null,
                 -32700,
@@ -74,12 +91,7 @@ pub async fn serve(url: Option<String>, api_key: Option<String>) -> std::io::Res
     Ok(())
 }
 
-async fn handle_message(
-    msg: &Value,
-    tools: &[Tool],
-    url: Option<&str>,
-    api_key: Option<&str>,
-) -> Option<Value> {
+async fn handle_message(msg: &Value, tools: &[Tool], creds: Credentials<'_>) -> Option<Value> {
     if !msg.is_object() || msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
         return Some(error_response(
@@ -112,7 +124,7 @@ async fn handle_message(
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools.iter().map(tool_json).collect::<Vec<_>>() })),
-        "tools/call" => call_tool(&params, tools, url, api_key).await,
+        "tools/call" => call_tool(&params, tools, creds).await,
         _ => Err((-32601, format!("Method not found: {method}"))),
     };
 
@@ -142,8 +154,7 @@ fn tool_json(tool: &Tool) -> Value {
 async fn call_tool(
     params: &Value,
     tools: &[Tool],
-    url: Option<&str>,
-    api_key: Option<&str>,
+    creds: Credentials<'_>,
 ) -> Result<Value, (i64, String)> {
     let name = params
         .get("name")
@@ -161,7 +172,7 @@ async fn call_tool(
     };
 
     let (text, is_error) = match build_argv(tool, args) {
-        Ok((argv, format)) => run_tool(argv, format, url, api_key).await,
+        Ok((argv, format)) => run_tool(argv, format, creds).await,
         Err(msg) => (msg, true),
     };
     Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
@@ -171,8 +182,7 @@ async fn call_tool(
 async fn run_tool(
     argv: Vec<String>,
     format: OutputFormat,
-    url: Option<&str>,
-    api_key: Option<&str>,
+    creds: Credentials<'_>,
 ) -> (String, bool) {
     let cli = match Cli::try_parse_from(&argv) {
         Ok(cli) => cli,
@@ -180,7 +190,7 @@ async fn run_tool(
     };
     let result = async {
         let paths = ConfigPaths::new()?;
-        let config = load_config(url, api_key, &paths)?;
+        let config = load_config(creds.url, creds.api_key, creds.profile, &paths)?;
         let client = crate::client::RedmineClient::new(&config, false)?;
         crate::execute_command(&cli.command, &client, &paths, format).await
     }
@@ -449,7 +459,7 @@ mod tests {
 
     async fn handle(msg: Value) -> Option<Value> {
         let tools = collect_tools();
-        handle_message(&msg, &tools, None, None).await
+        handle_message(&msg, &tools, Credentials::default()).await
     }
 
     #[tokio::test]

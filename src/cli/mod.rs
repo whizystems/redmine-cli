@@ -49,13 +49,19 @@ pub struct Cli {
     )]
     pub format: OutputFormat,
 
-    /// Redmine server URL (overrides env/config).
-    #[arg(long, env = "REDMINE_URL", global = true)]
+    /// Redmine server URL (overrides --profile, REDMINE_URL and the active profile).
+    // No clap `env`: the loader reads REDMINE_URL itself so that --profile
+    // can rank above the env var but below this flag.
+    #[arg(long, global = true)]
     pub url: Option<String>,
 
-    /// Redmine API key (overrides env/config).
-    #[arg(long, env = "REDMINE_API_KEY", global = true)]
+    /// Redmine API key (overrides --profile, REDMINE_API_KEY and the active profile).
+    #[arg(long, global = true)]
     pub api_key: Option<String>,
+
+    /// Use this profile for this command only, without changing the active profile.
+    #[arg(long, env = "REDMINE_PROFILE", global = true)]
+    pub profile: Option<String>,
 
     /// Enable debug output to stderr.
     #[arg(long, global = true)]
@@ -111,7 +117,45 @@ pub enum Command {
     /// Run as an MCP (Model Context Protocol) server over stdio.
     ///
     /// Exposes rdm commands as tools for MCP clients (Claude Desktop/Cowork,
-    /// Claude Code, ...). Credentials come from --url/--api-key, env, or the
-    /// active profile, same as the CLI.
+    /// Claude Code, ...). Credentials come from --url/--api-key, --profile,
+    /// env, or the active profile, same as the CLI.
     Mcp,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_flag_parses_before_and_after_subcommand() {
+        let cli = Cli::try_parse_from(["rdm", "--profile", "other", "ping"]).unwrap();
+        assert_eq!(cli.profile.as_deref(), Some("other"));
+
+        let cli = Cli::try_parse_from(["rdm", "issue", "list", "--profile", "other"]).unwrap();
+        assert_eq!(cli.profile.as_deref(), Some("other"));
+    }
+
+    /// The only test touching REDMINE_PROFILE, so no cross-test env races.
+    #[test]
+    fn profile_env_and_flag_precedence() {
+        std::env::set_var("REDMINE_PROFILE", "from_env");
+        let from_env = Cli::try_parse_from(["rdm", "ping"]);
+        let from_flag = Cli::try_parse_from(["rdm", "--profile", "from_flag", "ping"]);
+        std::env::remove_var("REDMINE_PROFILE");
+
+        assert_eq!(from_env.unwrap().profile.as_deref(), Some("from_env"));
+        assert_eq!(from_flag.unwrap().profile.as_deref(), Some("from_flag"));
+    }
+
+    /// REDMINE_URL / REDMINE_API_KEY must be resolved by the loader (below
+    /// --profile), not by clap, or they would masquerade as explicit flags.
+    #[test]
+    fn url_and_api_key_flags_do_not_read_env() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        for id in ["url", "api_key"] {
+            let arg = cmd.get_arguments().find(|a| a.get_id() == id).unwrap();
+            assert_eq!(arg.get_env(), None, "--{id} must not have a clap env");
+        }
+    }
 }

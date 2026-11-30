@@ -1,4 +1,4 @@
-//! Configuration loader with precedence: CLI > Env > Config File.
+//! Configuration loader with precedence: CLI > Selected profile > Env > Active profile.
 
 use directories::ProjectDirs;
 use std::path::PathBuf;
@@ -83,55 +83,71 @@ impl Config {
     }
 }
 
-/// Load configuration with precedence: CLI flags > Env vars > Config file.
+/// Load configuration.
+///
+/// Precedence, highest first:
+/// 1. CLI flags (`--url`, `--api-key`)
+/// 2. Selected profile (`--profile` / `REDMINE_PROFILE`)
+/// 3. Environment variables (`REDMINE_URL`, `REDMINE_API_KEY`)
+/// 4. Active profile in the config file
+///
+/// Higher tiers override individual values of lower ones, so `--url` with
+/// `--profile work` uses the given URL and the `work` profile's API key.
 pub fn load_config(
     cli_url: Option<&str>,
     cli_api_key: Option<&str>,
+    cli_profile: Option<&str>,
     paths: &ConfigPaths,
 ) -> Result<Config> {
-    // 1. Try CLI flags first
-    if let (Some(url), Some(api_key)) = (cli_url, cli_api_key) {
-        return Ok(Config {
-            url: url.to_string(),
-            api_key: api_key.to_string(),
-            profile_name: None,
-        });
+    let mut url = cli_url.map(str::to_string);
+    let mut api_key = cli_api_key.map(str::to_string);
+    let mut profile_name = None;
+
+    // A selected profile beats env vars: it is a deliberate per-command
+    // choice, so an unknown name is an error, never a silent fallthrough.
+    if let Some(name) = cli_profile {
+        let store = ProfileStore::load(&paths.config_file)?;
+        let profile = store.get(name).ok_or_else(|| {
+            let available = store.list();
+            let hint = if available.is_empty() {
+                "No profiles configured. Use `rdm profile add` to create one.".to_string()
+            } else {
+                format!("Available profiles: {}", available.join(", "))
+            };
+            AppError::config_with_hint(format!("Profile '{name}' not found"), hint)
+        })?;
+        url.get_or_insert_with(|| profile.url.clone());
+        api_key.get_or_insert_with(|| profile.api_key.clone());
+        profile_name = Some(profile.name.clone());
     }
 
-    // 2. Try environment variables
-    let env_url = std::env::var("REDMINE_URL").ok();
-    let env_api_key = std::env::var("REDMINE_API_KEY").ok();
+    if url.is_none() {
+        url = std::env::var("REDMINE_URL").ok();
+    }
+    if api_key.is_none() {
+        api_key = std::env::var("REDMINE_API_KEY").ok();
+    }
 
-    // Mix CLI with env (CLI takes precedence for individual values)
-    let url = cli_url.map(|s| s.to_string()).or(env_url);
-    let api_key = cli_api_key.map(|s| s.to_string()).or(env_api_key);
+    if url.is_none() || api_key.is_none() {
+        let store = ProfileStore::load(&paths.config_file)?;
+        if let Some(profile) = store.get_active() {
+            url.get_or_insert_with(|| profile.url.clone());
+            api_key.get_or_insert_with(|| profile.api_key.clone());
+            profile_name = Some(profile.name.clone());
+        }
+    }
 
-    if let (Some(url), Some(api_key)) = (url.clone(), api_key.clone()) {
-        return Ok(Config {
+    match (url, api_key) {
+        (Some(url), Some(api_key)) => Ok(Config {
             url,
             api_key,
-            profile_name: None,
-        });
+            profile_name,
+        }),
+        _ => Err(AppError::config_with_hint(
+            "No Redmine credentials configured",
+            "Set REDMINE_URL and REDMINE_API_KEY environment variables, or use `rdm profile add` to create a profile.",
+        )),
     }
-
-    // 3. Try config file (active profile)
-    let store = ProfileStore::load(&paths.config_file)?;
-    if let Some(profile) = store.get_active() {
-        // Allow CLI/env to override individual values from profile
-        let url = url.unwrap_or_else(|| profile.url.clone());
-        let api_key = api_key.unwrap_or_else(|| profile.api_key.clone());
-        return Ok(Config {
-            url,
-            api_key,
-            profile_name: Some(profile.name.clone()),
-        });
-    }
-
-    // 4. Error - no credentials found
-    Err(AppError::config_with_hint(
-        "No Redmine credentials configured",
-        "Set REDMINE_URL and REDMINE_API_KEY environment variables, or use `rdm profile add` to create a profile.",
-    ))
 }
 
 #[cfg(test)]
@@ -168,7 +184,13 @@ mod tests {
         std::env::set_var("REDMINE_API_KEY", "env_key");
 
         // CLI should override
-        let config = load_config(Some("https://cli.example.com"), Some("cli_key"), &paths).unwrap();
+        let config = load_config(
+            Some("https://cli.example.com"),
+            Some("cli_key"),
+            None,
+            &paths,
+        )
+        .unwrap();
 
         assert_eq!(config.url, "https://cli.example.com");
         assert_eq!(config.api_key, "cli_key");
@@ -201,7 +223,7 @@ mod tests {
         std::env::set_var("REDMINE_URL", "https://env.example.com");
         std::env::set_var("REDMINE_API_KEY", "env_key");
 
-        let config = load_config(None, None, &paths).unwrap();
+        let config = load_config(None, None, None, &paths).unwrap();
 
         assert_eq!(config.url, "https://env.example.com");
         assert_eq!(config.api_key, "env_key");
@@ -230,7 +252,7 @@ mod tests {
         ));
         store.save(&paths.config_file).unwrap();
 
-        let config = load_config(None, None, &paths).unwrap();
+        let config = load_config(None, None, None, &paths).unwrap();
 
         assert_eq!(config.url, "https://file.example.com");
         assert_eq!(config.api_key, "file_key");
@@ -247,7 +269,83 @@ mod tests {
         std::env::remove_var("REDMINE_URL");
         std::env::remove_var("REDMINE_API_KEY");
 
-        let result = load_config(None, None, &paths);
+        let result = load_config(None, None, None, &paths);
         assert!(result.is_err());
+    }
+
+    /// Two profiles; "work" is active (added first).
+    fn two_profiles(paths: &ConfigPaths) {
+        let mut store = ProfileStore::default();
+        store.add(super::super::profile::Profile::new(
+            "work",
+            "https://work.example.com",
+            "work_key",
+        ));
+        store.add(super::super::profile::Profile::new(
+            "other",
+            "https://other.example.com",
+            "other_key",
+        ));
+        store.save(&paths.config_file).unwrap();
+    }
+
+    #[test]
+    fn test_selected_profile_over_active_and_env() {
+        let _lock = ENV_MUTEX.lock().unwrap();
+        let dir = tempdir().unwrap();
+        let paths = test_paths(dir.path());
+        two_profiles(&paths);
+
+        std::env::set_var("REDMINE_URL", "https://env.example.com");
+        std::env::set_var("REDMINE_API_KEY", "env_key");
+
+        let config = load_config(None, None, Some("other"), &paths).unwrap();
+
+        std::env::remove_var("REDMINE_URL");
+        std::env::remove_var("REDMINE_API_KEY");
+
+        assert_eq!(config.url, "https://other.example.com");
+        assert_eq!(config.api_key, "other_key");
+        assert_eq!(config.profile_name, Some("other".to_string()));
+
+        // Active profile is unchanged on disk.
+        let store = ProfileStore::load(&paths.config_file).unwrap();
+        assert_eq!(store.active, Some("work".to_string()));
+    }
+
+    #[test]
+    fn test_cli_flag_overrides_selected_profile_value() {
+        let _lock = ENV_MUTEX.lock().unwrap();
+        let dir = tempdir().unwrap();
+        let paths = test_paths(dir.path());
+        two_profiles(&paths);
+        std::env::remove_var("REDMINE_URL");
+        std::env::remove_var("REDMINE_API_KEY");
+
+        let config =
+            load_config(Some("https://cli.example.com"), None, Some("other"), &paths).unwrap();
+
+        assert_eq!(config.url, "https://cli.example.com");
+        assert_eq!(config.api_key, "other_key");
+    }
+
+    #[test]
+    fn test_unknown_profile_errors() {
+        let _lock = ENV_MUTEX.lock().unwrap();
+        let dir = tempdir().unwrap();
+        let paths = test_paths(dir.path());
+        two_profiles(&paths);
+
+        // Even with full env credentials, a bad profile name must not fall through.
+        std::env::set_var("REDMINE_URL", "https://env.example.com");
+        std::env::set_var("REDMINE_API_KEY", "env_key");
+
+        let result = load_config(None, None, Some("nope"), &paths);
+
+        std::env::remove_var("REDMINE_URL");
+        std::env::remove_var("REDMINE_API_KEY");
+
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("Profile 'nope' not found"), "{err}");
     }
 }
