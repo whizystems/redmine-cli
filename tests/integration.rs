@@ -519,9 +519,9 @@ async fn test_ping() {
 
 #[test]
 fn test_missing_credentials() {
+    let temp = tempfile::tempdir().unwrap();
     let mut cmd = get_binary();
-    cmd.env("APPDATA", std::env::temp_dir())
-        .env("LOCALAPPDATA", std::env::temp_dir())
+    cmd.env("RDM_CONFIG_DIR", temp.path())
         .env_remove("REDMINE_URL")
         .env_remove("REDMINE_API_KEY")
         .arg("ping");
@@ -562,8 +562,7 @@ fn test_version() {
 fn test_profile_list_empty() {
     let temp = tempfile::tempdir().unwrap();
     let mut cmd = get_binary();
-    cmd.env("APPDATA", temp.path())
-        .env("LOCALAPPDATA", temp.path())
+    cmd.env("RDM_CONFIG_DIR", temp.path())
         .env_remove("REDMINE_URL")
         .env_remove("REDMINE_API_KEY")
         .arg("profile")
@@ -572,6 +571,99 @@ fn test_profile_list_empty() {
     cmd.assert()
         .success()
         .stdout(predicate::str::contains("No profiles"));
+}
+
+fn profile_cmd(config_home: &std::path::Path) -> Command {
+    let mut cmd = get_binary();
+    cmd.env("RDM_CONFIG_DIR", config_home)
+        .env_remove("REDMINE_URL")
+        .env_remove("REDMINE_API_KEY");
+    cmd
+}
+
+fn profile_add_args() -> [&'static str; 6] {
+    [
+        "profile",
+        "add",
+        "--name",
+        "work",
+        "--url",
+        "https://redmine.example.com",
+    ]
+}
+
+fn assert_profile_key(config_home: &std::path::Path, expected: &str) {
+    profile_cmd(config_home)
+        .args(["profile", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("work"));
+    // `config show` prints the redacted key of the active profile.
+    let redacted = format!("{}...{}", &expected[..4], &expected[expected.len() - 4..]);
+    profile_cmd(config_home)
+        .arg("config")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(redacted));
+}
+
+#[test]
+fn test_profile_add_api_key_from_stdin() {
+    let temp = tempfile::tempdir().unwrap();
+    profile_cmd(temp.path())
+        .args(profile_add_args())
+        .arg("--api-key-stdin")
+        .write_stdin("stdinkey0123456789\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Profile Added"));
+    assert_profile_key(temp.path(), "stdinkey0123456789");
+}
+
+#[test]
+fn test_profile_add_api_key_from_env() {
+    let temp = tempfile::tempdir().unwrap();
+    profile_cmd(temp.path())
+        .args(profile_add_args())
+        .env("REDMINE_API_KEY", "envkey0123456789")
+        .assert()
+        .success();
+    assert_profile_key(temp.path(), "envkey0123456789");
+}
+
+#[test]
+fn test_profile_add_global_api_key() {
+    let temp = tempfile::tempdir().unwrap();
+    profile_cmd(temp.path())
+        .args(["--api-key", "globalkey0123456789"])
+        .args(profile_add_args())
+        .write_stdin("")
+        .assert()
+        .success();
+    assert_profile_key(temp.path(), "globalkey0123456789");
+}
+
+#[test]
+fn test_profile_add_without_key_non_interactive_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    profile_cmd(temp.path())
+        .args(profile_add_args())
+        .write_stdin("")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("No API key provided"));
+}
+
+#[test]
+fn test_profile_add_empty_stdin_key_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    profile_cmd(temp.path())
+        .args(profile_add_args())
+        .arg("--api-key-stdin")
+        .write_stdin("\n")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("must not be empty"));
 }
 
 // ============================================================================

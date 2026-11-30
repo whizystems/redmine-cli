@@ -64,7 +64,7 @@ async fn run(cli: Cli) -> Result<ExitCode, AppError> {
 
     // Handle commands that don't need config first
     if let Command::Profile(cmd) = &cli.command {
-        return handle_profile_command(cmd, &paths, format).await;
+        return handle_profile_command(cmd, cli.api_key.as_deref(), &paths, format).await;
     }
 
     // Load config for commands that need it
@@ -108,13 +108,14 @@ async fn run(cli: Cli) -> Result<ExitCode, AppError> {
 
 async fn handle_profile_command(
     cmd: &cli::profile::ProfileCommand,
+    global_api_key: Option<&str>,
     paths: &ConfigPaths,
     format: OutputFormat,
 ) -> Result<ExitCode, AppError> {
     use cli::profile::ProfileCommand;
 
     let result = match cmd {
-        ProfileCommand::Add(args) => cli::profile::add_profile(args, paths)
+        ProfileCommand::Add(args) => cli::profile::add_profile(args, global_api_key, paths)
             .map(|r| format.format_success(r, Meta::default())),
         ProfileCommand::Use(args) => cli::profile::use_profile(args, paths)
             .map(|r| format.format_success(r, Meta::default())),

@@ -47,6 +47,7 @@ backoff = { version = "0.4", features = ["tokio"] }
 
 # Error handling
 thiserror = "2"
+rpassword = "7"
 
 [dev-dependencies]
 wiremock = "0.6"

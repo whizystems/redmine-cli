@@ -103,7 +103,9 @@ rdm config
 ### Configure a profile
 
 ```bash
-rdm profile add --name work --url https://redmine.example.com --api-key your-api-key
+# Prompts for the API key. Non-interactive: set REDMINE_API_KEY or pipe it with --api-key-stdin.
+# Never pass --api-key <key> on the command line (shell history, process list).
+rdm profile add --name work --url https://redmine.example.com
 rdm profile use work
 rdm ping
 ```

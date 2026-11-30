@@ -19,7 +19,19 @@ pub struct ConfigPaths {
 
 impl ConfigPaths {
     /// Get the configuration paths for this application.
+    ///
+    /// `RDM_CONFIG_DIR` overrides the platform default; config and cache then
+    /// both live under that directory.
     pub fn new() -> Result<Self> {
+        if let Some(dir) = std::env::var_os("RDM_CONFIG_DIR").filter(|d| !d.is_empty()) {
+            let config_dir = PathBuf::from(dir);
+            return Ok(Self {
+                config_file: config_dir.join("config.toml"),
+                cache_dir: config_dir.join("cache"),
+                config_dir,
+            });
+        }
+
         let proj_dirs = ProjectDirs::from("", "", "redmine-agent-cli")
             .ok_or_else(|| AppError::config("Could not determine config directory"))?;
 
