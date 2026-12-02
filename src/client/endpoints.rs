@@ -354,58 +354,7 @@ impl RedmineClient {
             });
         }
 
-        let mut params = vec![
-            format!("limit={}", filters.limit),
-            format!("offset={}", filters.offset),
-        ];
-
-        // A project-scoped saved query only resolves when the project is in the
-        // URL path (Redmine binds `@project` from the path, not the `project_id`
-        // param), so route through `/projects/{id}/issues.json` when a project
-        // is given and drop the redundant `project_id` param in that case.
-        let base = match &filters.project {
-            Some(project) => format!("/projects/{}/issues.json", urlencoding::encode(project)),
-            None => "/issues.json".to_string(),
-        };
-
-        if let Some(status) = &filters.status {
-            params.push(format!("status_id={}", status));
-        }
-        if let Some(assigned_to) = &filters.assigned_to {
-            params.push(format!("assigned_to_id={}", assigned_to));
-        }
-        if let Some(author) = &filters.author {
-            params.push(format!("author_id={}", author));
-        }
-        if let Some(tracker) = &filters.tracker {
-            params.push(format!("tracker_id={}", tracker));
-        }
-        if !filters.fixed_versions.is_empty() {
-            let ids: Vec<String> = filters
-                .fixed_versions
-                .iter()
-                .map(|v| v.to_string())
-                .collect();
-            params.push(format!(
-                "fixed_version_id={}",
-                urlencoding::encode(&ids.join("|"))
-            ));
-        }
-        if let Some(subject) = &filters.subject {
-            params.push(format!("subject={}", urlencoding::encode(subject)));
-        }
-        if let Some(query_id) = filters.query_id {
-            params.push(format!("query_id={}", query_id));
-        }
-        if filters.include_relations {
-            params.push("include=relations".to_string());
-        }
-        // Add custom field filters
-        for (cf_id, cf_value) in &filters.custom_fields {
-            params.push(format!("cf_{}={}", cf_id, urlencoding::encode(cf_value)));
-        }
-
-        let path = format!("{}?{}", base, params.join("&"));
+        let path = issue_list_path(&filters);
         let response = self.execute(self.request(Method::GET, &path)).await?;
         Self::parse_json(response).await
     }
@@ -927,6 +876,80 @@ impl crate::output::MarkdownOutput for PingResponse {
     }
 }
 
+/// Build the `GET` path (with query string) for an issue list request.
+fn issue_list_path(filters: &IssueFilters) -> String {
+    let mut params = vec![
+        format!("limit={}", filters.limit),
+        format!("offset={}", filters.offset),
+    ];
+
+    // A project-scoped saved query only resolves when the project is in the
+    // URL path (Redmine binds `@project` from the path, not the `project_id`
+    // param), so route through `/projects/{id}/issues.json` when a project
+    // is given and drop the redundant `project_id` param in that case.
+    let base = match &filters.project {
+        Some(project) => format!("/projects/{}/issues.json", urlencoding::encode(project)),
+        None => "/issues.json".to_string(),
+    };
+
+    if let Some(status) = &filters.status {
+        params.push(format!("status_id={}", status));
+    }
+    if let Some(assigned_to) = &filters.assigned_to {
+        params.push(format!("assigned_to_id={}", assigned_to));
+    }
+    if let Some(author) = &filters.author {
+        params.push(format!("author_id={}", author));
+    }
+    if let Some(tracker) = &filters.tracker {
+        params.push(format!("tracker_id={}", tracker));
+    }
+    if !filters.fixed_versions.is_empty() {
+        let ids: Vec<String> = filters
+            .fixed_versions
+            .iter()
+            .map(|v| v.to_string())
+            .collect();
+        params.push(format!(
+            "fixed_version_id={}",
+            urlencoding::encode(&ids.join("|"))
+        ));
+    }
+    if let Some(subject) = &filters.subject {
+        params.push(format!("subject={}", urlencoding::encode(subject)));
+    }
+    if let Some(query_id) = filters.query_id {
+        params.push(format!("query_id={}", query_id));
+    }
+    if let Some(since) = &filters.updated_since {
+        params.push(format!(
+            "updated_on={}",
+            urlencoding::encode(&format!(">={}", since))
+        ));
+    }
+    if let Some(since) = &filters.created_since {
+        params.push(format!(
+            "created_on={}",
+            urlencoding::encode(&format!(">={}", since))
+        ));
+    }
+    if let Some(watcher) = &filters.watcher {
+        params.push(format!("watcher_id={}", urlencoding::encode(watcher)));
+    }
+    if let Some(sort) = &filters.sort {
+        params.push(format!("sort={}", urlencoding::encode(sort)));
+    }
+    if filters.include_relations {
+        params.push("include=relations".to_string());
+    }
+    // Add custom field filters
+    for (cf_id, cf_value) in &filters.custom_fields {
+        params.push(format!("cf_{}={}", cf_id, urlencoding::encode(cf_value)));
+    }
+
+    format!("{}?{}", base, params.join("&"))
+}
+
 /// Issue list filters.
 #[derive(Debug, Clone, Default)]
 pub struct IssueFilters {
@@ -939,6 +962,14 @@ pub struct IssueFilters {
     pub subject: Option<String>,
     pub query_id: Option<u32>,
     pub custom_fields: Vec<(u32, String)>,
+    /// `updated_on>=` lower bound (validated ISO 8601 date or timestamp).
+    pub updated_since: Option<String>,
+    /// `created_on>=` lower bound (validated ISO 8601 date or timestamp).
+    pub created_since: Option<String>,
+    /// Watcher user ID or "me".
+    pub watcher: Option<String>,
+    /// Redmine `sort` expression, e.g. `updated_on:desc`.
+    pub sort: Option<String>,
     /// Ask Redmine to embed each issue's relations (`include=relations`).
     pub include_relations: bool,
     pub limit: u32,
@@ -978,5 +1009,53 @@ impl TimeEntryFilters {
             offset: 0,
             ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_list_path_defaults() {
+        assert_eq!(
+            issue_list_path(&IssueFilters::new()),
+            "/issues.json?limit=25&offset=0"
+        );
+    }
+
+    #[test]
+    fn issue_list_path_change_polling_filters() {
+        let filters = IssueFilters {
+            assigned_to: Some("me".into()),
+            status: Some("*".into()),
+            updated_since: Some("2026-12-02T10:00:00Z".into()),
+            created_since: Some("2026-11-01".into()),
+            watcher: Some("me".into()),
+            sort: Some("updated_on:desc,id".into()),
+            limit: 50,
+            offset: 100,
+            ..Default::default()
+        };
+        assert_eq!(
+            issue_list_path(&filters),
+            "/issues.json?limit=50&offset=100&status_id=*&assigned_to_id=me\
+             &updated_on=%3E%3D2026-12-02T10%3A00%3A00Z\
+             &created_on=%3E%3D2026-11-01\
+             &watcher_id=me&sort=updated_on%3Adesc%2Cid"
+        );
+    }
+
+    #[test]
+    fn issue_list_path_project_scoped_with_new_filters() {
+        let filters = IssueFilters {
+            project: Some("demo".into()),
+            updated_since: Some("2026-12-02".into()),
+            ..IssueFilters::new()
+        };
+        assert_eq!(
+            issue_list_path(&filters),
+            "/projects/demo/issues.json?limit=25&offset=0&updated_on=%3E%3D2026-12-02"
+        );
     }
 }

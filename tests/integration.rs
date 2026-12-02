@@ -1097,3 +1097,73 @@ async fn test_dry_run_does_not_cache_empty_activity_list() {
     );
     assert!(server.received_requests().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn test_issue_list_change_polling_filters_reach_query_string() {
+    let server = start_mock_server().await;
+    mock_issues_list().mount(&server).await;
+
+    rdm(&server)
+        .args(["--format", "json", "issue", "list", "--assigned-to", "me"])
+        .args([
+            "--status",
+            "*",
+            "--updated-since",
+            "2026-12-02T12:00:00+02:00",
+        ])
+        .args(["--created-since", "2026-11-01", "--watcher", "me"])
+        .args([
+            "--sort",
+            "updated_on:desc",
+            "--limit",
+            "5",
+            "--offset",
+            "10",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"Test Issue\""));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let query: std::collections::HashMap<String, String> =
+        requests[0].url.query_pairs().into_owned().collect();
+    assert_eq!(query["updated_on"], ">=2026-12-02T10:00:00Z");
+    assert_eq!(query["created_on"], ">=2026-11-01");
+    assert_eq!(query["watcher_id"], "me");
+    assert_eq!(query["sort"], "updated_on:desc");
+    assert_eq!(query["assigned_to_id"], "me");
+    assert_eq!(query["status_id"], "*");
+    assert_eq!(query["limit"], "5");
+    assert_eq!(query["offset"], "10");
+}
+
+#[tokio::test]
+async fn test_issue_list_invalid_updated_since_is_validation_error() {
+    let server = start_mock_server().await;
+
+    rdm(&server)
+        .args([
+            "--format",
+            "json",
+            "issue",
+            "list",
+            "--updated-since",
+            "yesterday",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("VALIDATION_ERROR"));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_issue_list_search_rejects_change_filters() {
+    let server = start_mock_server().await;
+
+    rdm(&server)
+        .args(["issue", "list", "--search", "foo", "--sort", "id"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--search cannot be combined"));
+}

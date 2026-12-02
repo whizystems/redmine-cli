@@ -183,6 +183,21 @@ pub struct IssueListArgs {
     /// Filter by custom field value (format: id=value, repeatable).
     #[arg(long = "cf", value_name = "ID=VALUE")]
     pub custom_fields: Vec<String>,
+    /// Only issues updated at or after this time (ISO 8601 timestamp, e.g.
+    /// 2026-12-02T10:00:00Z, or a date YYYY-MM-DD).
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub updated_since: Option<String>,
+    /// Only issues created at or after this time (ISO 8601 timestamp or
+    /// YYYY-MM-DD).
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub created_since: Option<String>,
+    /// Filter by watcher (ID or "me").
+    #[arg(long, value_name = "ID|me")]
+    pub watcher: Option<String>,
+    /// Sort order: field[:desc], comma-separated for several keys
+    /// (e.g. updated_on:desc or priority:desc,id).
+    #[arg(long, value_name = "FIELD[:desc]")]
+    pub sort: Option<String>,
     /// Include each issue's relations in the output (`include=relations`).
     #[arg(long)]
     pub include_relations: bool,
@@ -334,10 +349,102 @@ fn parse_custom_field_values(args: &[String]) -> Result<Option<Vec<CustomFieldVa
     }
 }
 
+/// Validate a `--*-since` value and normalize it for Redmine: a date stays
+/// `YYYY-MM-DD`, a timestamp becomes UTC `YYYY-MM-DDTHH:MM:SSZ`.
+fn parse_since(flag: &str, value: &str) -> Result<String> {
+    let value = value.trim();
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d") {
+        return Ok(date.format("%Y-%m-%d").to_string());
+    }
+    if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(value) {
+        return Ok(ts
+            .with_timezone(&chrono::Utc)
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string());
+    }
+    Err(AppError::validation_with_hint(
+        format!("Invalid {} value: '{}'", flag, value),
+        format!(
+            "Use an ISO 8601 timestamp with a timezone (e.g. {} 2026-12-02T10:00:00Z) or a date (YYYY-MM-DD).",
+            flag
+        ),
+    ))
+}
+
+/// Validate a `--watcher` value: "me" or a numeric user ID.
+fn parse_watcher(value: &str) -> Result<String> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("me") {
+        return Ok("me".to_string());
+    }
+    value.parse::<u32>().map(|id| id.to_string()).map_err(|_| {
+        AppError::validation_with_hint(
+            format!("Invalid --watcher value: '{}'", value),
+            "Use a user ID or \"me\", e.g. --watcher me",
+        )
+    })
+}
+
+/// Validate a `--sort` value: comma-separated `field[:asc|:desc]` keys.
+fn parse_sort(value: &str) -> Result<String> {
+    let invalid = || {
+        AppError::validation_with_hint(
+            format!("Invalid --sort value: '{}'", value),
+            "Use field[:desc], comma-separated for several keys, e.g. --sort updated_on:desc,id",
+        )
+    };
+    let mut keys = Vec::new();
+    for key in value.split(',') {
+        let key = key.trim();
+        let (field, dir) = match key.split_once(':') {
+            Some((f, d)) => (f, Some(d)),
+            None => (key, None),
+        };
+        let field_ok = !field.is_empty()
+            && field
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+        if !field_ok {
+            return Err(invalid());
+        }
+        match dir {
+            None => keys.push(field.to_string()),
+            Some(d) if d.eq_ignore_ascii_case("desc") => keys.push(format!("{}:desc", field)),
+            Some(d) if d.eq_ignore_ascii_case("asc") => keys.push(field.to_string()),
+            Some(_) => return Err(invalid()),
+        }
+    }
+    Ok(keys.join(","))
+}
+
 /// Execute issue list command.
 pub async fn list(client: &RedmineClient, args: &IssueListArgs) -> Result<IssueList> {
     // Parse custom field filters
     let custom_fields = parse_custom_fields(&args.custom_fields)?;
+    let updated_since = args
+        .updated_since
+        .as_deref()
+        .map(|v| parse_since("--updated-since", v))
+        .transpose()?;
+    let created_since = args
+        .created_since
+        .as_deref()
+        .map(|v| parse_since("--created-since", v))
+        .transpose()?;
+    let watcher = args.watcher.as_deref().map(parse_watcher).transpose()?;
+    let sort = args.sort.as_deref().map(parse_sort).transpose()?;
+
+    if args.search.is_some()
+        && (updated_since.is_some()
+            || created_since.is_some()
+            || watcher.is_some()
+            || sort.is_some())
+    {
+        return Err(AppError::validation_with_hint(
+            "--search cannot be combined with --updated-since, --created-since, --watcher or --sort",
+            "Text search uses an endpoint without these filters; use --subject or drop --search.",
+        ));
+    }
 
     let filters = IssueFilters {
         project: args.project.clone(),
@@ -350,6 +457,10 @@ pub async fn list(client: &RedmineClient, args: &IssueListArgs) -> Result<IssueL
         subject: args.subject.clone(),
         query_id: args.query_id,
         custom_fields,
+        updated_since,
+        created_since,
+        watcher,
+        sort,
         include_relations: args.include_relations,
         limit: args.limit,
         offset: args.offset,
@@ -560,4 +671,54 @@ pub async fn attachment_upload(
         filename,
         issue_id: args.issue_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn since_accepts_date_and_normalizes_timestamps_to_utc() {
+        assert_eq!(
+            parse_since("--updated-since", "2026-12-02").unwrap(),
+            "2026-12-02"
+        );
+        assert_eq!(
+            parse_since("--updated-since", "2026-12-02T10:00:00Z").unwrap(),
+            "2026-12-02T10:00:00Z"
+        );
+        assert_eq!(
+            parse_since("--updated-since", "2026-12-02T12:30:00+02:00").unwrap(),
+            "2026-12-02T10:30:00Z"
+        );
+    }
+
+    #[test]
+    fn since_rejects_garbage_with_validation_error() {
+        for bad in ["yesterday", "2026-13-01", "2026-12-02T10:00:00", ""] {
+            let err = parse_since("--updated-since", bad).unwrap_err();
+            assert_eq!(err.code(), "VALIDATION_ERROR", "{bad}");
+        }
+    }
+
+    #[test]
+    fn watcher_accepts_me_or_id() {
+        assert_eq!(parse_watcher("me").unwrap(), "me");
+        assert_eq!(parse_watcher("ME").unwrap(), "me");
+        assert_eq!(parse_watcher("42").unwrap(), "42");
+        assert!(parse_watcher("bob").is_err());
+    }
+
+    #[test]
+    fn sort_normalizes_and_validates() {
+        assert_eq!(parse_sort("updated_on:desc").unwrap(), "updated_on:desc");
+        assert_eq!(
+            parse_sort("priority:DESC, id:asc").unwrap(),
+            "priority:desc,id"
+        );
+        assert_eq!(parse_sort("cf_5").unwrap(), "cf_5");
+        for bad in ["", "updated_on:down", "a&b", "x,,y"] {
+            assert!(parse_sort(bad).is_err(), "{bad}");
+        }
+    }
 }
