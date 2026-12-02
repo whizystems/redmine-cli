@@ -153,7 +153,7 @@ rdm issue list --watcher me --status '*' --updated-since 2026-12-02 --format jso
 ```
 
 - `--updated-since` / `--created-since` take an ISO 8601 timestamp with timezone (normalized to UTC) or a `YYYY-MM-DD` date. Anything else is a `VALIDATION_ERROR`.
-- `--watcher <me|id>` finds issues the user watches but is not assigned to or author of.
+- `--watcher <me|id>` returns issues the user watches (whether or not they are also assignee or author), so it catches watched-only issues that `--assigned-to`/`--author` miss.
 - `--sort field[:desc]`, comma-separated for several keys (e.g. `updated_on:desc,id`).
 - Pass `--status '*'` so closed issues that changed are included. All of these combine with the other filters and `--limit`/`--offset`.
 
