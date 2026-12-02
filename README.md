@@ -210,7 +210,17 @@ rdm time create --issue 123 --hours 2.5 --activity Development --comment "Implem
 - `--search <text>` - Search issues by text (subject/description)
 - `--query-id <id>` - Run a saved query (see `rdm query list`); add `--project` for a project-scoped query
 - `--cf <id>=<value>` - Filter by custom field (repeatable)
+- `--updated-since <timestamp|date>` - Only issues updated at/after this time (ISO 8601, e.g. `2026-12-02T10:00:00Z`, or `YYYY-MM-DD`)
+- `--created-since <timestamp|date>` - Only issues created at/after this time
+- `--watcher <me|id>` - Filter by watcher
+- `--sort <field[:desc]>` - Sort order, comma-separated for several keys (e.g. `updated_on:desc`)
 - `--include-relations` - Embed each issue's `relations` in the output
+
+Poll for changes in one small request:
+
+```bash
+rdm issue list --assigned-to me --status "*" --updated-since 2026-12-02T10:00:00Z --sort updated_on:desc --format json
+```
 
 ### Relations and parent issues
 

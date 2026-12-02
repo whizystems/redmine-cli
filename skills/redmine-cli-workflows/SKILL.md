@@ -141,7 +141,21 @@ Text search:
 rdm issue list --project backend --search "authentication error"
 ```
 
-Important: `--search` uses the search endpoint. In the current CLI it composes with `--project`, `--limit`, and `--offset`, but not the other issue-list filters. Do not assume `--status`, `--assigned-to`, `--author`, `--tracker`, `--subject`, or `--cf` still apply when `--search` is present.
+Important: `--search` uses the search endpoint. In the current CLI it composes with `--project`, `--limit`, and `--offset`, but not the other issue-list filters. Do not assume `--status`, `--assigned-to`, `--author`, `--tracker`, `--subject`, or `--cf` still apply when `--search` is present. `--updated-since`, `--created-since`, `--watcher`, and `--sort` are rejected with `--search`.
+
+### Poll for changes
+
+Ask only for what changed since the last poll instead of paging the whole scope:
+
+```bash
+rdm issue list --assigned-to me --status '*' --updated-since 2026-12-02T10:00:00Z --sort updated_on:desc --format json
+rdm issue list --watcher me --status '*' --updated-since 2026-12-02 --format json
+```
+
+- `--updated-since` / `--created-since` take an ISO 8601 timestamp with timezone (normalized to UTC) or a `YYYY-MM-DD` date. Anything else is a `VALIDATION_ERROR`.
+- `--watcher <me|id>` finds issues the user watches but is not assigned to or author of.
+- `--sort field[:desc]`, comma-separated for several keys (e.g. `updated_on:desc,id`).
+- Pass `--status '*'` so closed issues that changed are included. All of these combine with the other filters and `--limit`/`--offset`.
 
 ### Run a saved query
 
