@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "rdm"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "assert_cmd",
  "backoff",
