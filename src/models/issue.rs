@@ -94,6 +94,9 @@ pub struct Issue {
     pub created_on: Option<String>,
     #[serde(default)]
     pub updated_on: Option<String>,
+    /// When the issue was closed (`null` while it is open).
+    #[serde(default)]
+    pub closed_on: Option<String>,
     #[serde(default)]
     pub custom_fields: Option<Vec<CustomField>>,
     #[serde(default)]
@@ -178,10 +181,12 @@ pub struct UpdateIssue {
     /// Set or clear the parent issue.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_issue_id: Option<ClearableId>,
+    /// Set or clear the start date.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub start_date: Option<String>,
+    pub start_date: Option<ClearableDate>,
+    /// Set or clear the due date.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub due_date: Option<String>,
+    pub due_date: Option<ClearableDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_hours: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -226,6 +231,40 @@ impl Serialize for ClearableId {
     ) -> std::result::Result<S::Ok, S::Error> {
         match self {
             Self::Set(id) => serializer.serialize_u32(*id),
+            Self::Clear => serializer.serialize_str(""),
+        }
+    }
+}
+
+/// Date field change for an update: set to a date, or clear it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClearableDate {
+    /// Set the field to this date.
+    Set(chrono::NaiveDate),
+    /// Clear the field. Redmine clears date fields on a blank value.
+    Clear,
+}
+
+impl ClearableDate {
+    /// Parse `YYYY-MM-DD` or `none` (clear).
+    pub fn parse(value: &str) -> std::result::Result<Self, String> {
+        let v = value.trim();
+        if v.is_empty() || v.eq_ignore_ascii_case("none") {
+            return Ok(Self::Clear);
+        }
+        chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
+            .map(Self::Set)
+            .map_err(|_| format!("invalid value '{}': expected YYYY-MM-DD or 'none'", value))
+    }
+}
+
+impl Serialize for ClearableDate {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Set(date) => serializer.serialize_str(&date.format("%Y-%m-%d").to_string()),
             Self::Clear => serializer.serialize_str(""),
         }
     }
@@ -299,6 +338,10 @@ impl MarkdownOutput for Issue {
 
         if let Some(updated) = &self.updated_on {
             pairs.push(("Updated", updated.clone()));
+        }
+
+        if let Some(closed) = &self.closed_on {
+            pairs.push(("Closed", closed.clone()));
         }
 
         let pairs_ref: Vec<(&str, String)> = pairs.iter().map(|(k, v)| (*k, v.clone())).collect();
@@ -479,7 +522,29 @@ pub struct SearchResults {
 
 #[cfg(test)]
 mod tests {
-    use super::{truncate, ClearableId, UpdateIssue};
+    use super::{truncate, ClearableDate, ClearableId, UpdateIssue};
+
+    #[test]
+    fn clearable_date_parse_and_serialize() {
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        assert_eq!(
+            ClearableDate::parse("2026-11-18"),
+            Ok(ClearableDate::Set(date))
+        );
+        assert_eq!(ClearableDate::parse("none"), Ok(ClearableDate::Clear));
+        assert!(ClearableDate::parse("2026-13-01").is_err());
+        assert!(ClearableDate::parse("18/11/2026").is_err());
+
+        let update = UpdateIssue {
+            start_date: Some(ClearableDate::Clear),
+            due_date: Some(ClearableDate::Set(date)),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(update).unwrap(),
+            serde_json::json!({"start_date": "", "due_date": "2026-11-18"})
+        );
+    }
 
     #[test]
     fn clearable_id_parse() {

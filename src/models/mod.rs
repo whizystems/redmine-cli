@@ -20,8 +20,8 @@ pub use attachment::{
 #[allow(unused_imports)]
 pub use custom_field::{CustomField, CustomFieldValue};
 pub use issue::{
-    ClearableId, Issue, IssueList, IssueResponse, NewIssue, NewIssueRequest, UpdateIssue,
-    UpdateIssueRequest,
+    ClearableDate, ClearableId, Issue, IssueList, IssueResponse, NewIssue, NewIssueRequest,
+    UpdateIssue, UpdateIssueRequest,
 };
 // Re-export for internal use by client/endpoints.rs
 pub(crate) use issue::SearchResults;

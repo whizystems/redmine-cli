@@ -99,7 +99,7 @@ pub enum Command {
 
     /// Issue commands.
     #[command(subcommand)]
-    Issue(issue::IssueCommand),
+    Issue(Box<issue::IssueCommand>),
 
     /// Saved query commands.
     #[command(subcommand)]

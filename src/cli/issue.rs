@@ -10,8 +10,9 @@ use crate::client::{endpoints::IssueFilters, RedmineClient};
 use crate::error::{AppError, Result};
 use crate::models::{
     attachment::{guess_content_type, AttachmentRef},
-    AttachmentDownloaded, AttachmentList, AttachmentUploaded, ClearableId, CustomFieldValue, Issue,
-    IssueList, NewIssue, NewRelation, RelationCreated, RelationDeleted, RelationList, UpdateIssue,
+    AttachmentDownloaded, AttachmentList, AttachmentUploaded, ClearableDate, ClearableId,
+    CustomFieldValue, Issue, IssueList, NewIssue, NewRelation, RelationCreated, RelationDeleted,
+    RelationList, UpdateIssue,
 };
 use crate::output::{markdown::markdown_kv_table, MarkdownOutput, Meta};
 
@@ -198,6 +199,14 @@ pub struct IssueListArgs {
     /// YYYY-MM-DD).
     #[arg(long, value_name = "TIMESTAMP")]
     pub created_since: Option<String>,
+    /// Only issues closed at or after this time (ISO 8601 timestamp or
+    /// YYYY-MM-DD). Add `--status closed` or `--status '*'`: Redmine lists
+    /// open issues only by default.
+    #[arg(long, value_name = "TIMESTAMP")]
+    pub closed_since: Option<String>,
+    /// Only direct subtasks of this issue (`parent_id`).
+    #[arg(long, value_name = "ID")]
+    pub parent: Option<u32>,
     /// Filter by watcher (ID or "me").
     #[arg(long, value_name = "ID|me")]
     pub watcher: Option<String>,
@@ -292,6 +301,12 @@ pub struct IssueUpdateArgs {
     /// New parent issue ID, or `none` to remove the parent.
     #[arg(long, value_name = "ID|none", value_parser = ClearableId::parse)]
     pub parent: Option<ClearableId>,
+    /// New start date (YYYY-MM-DD), or `none` to clear it.
+    #[arg(long, value_name = "YYYY-MM-DD|none", value_parser = ClearableDate::parse)]
+    pub start_date: Option<ClearableDate>,
+    /// New due date (YYYY-MM-DD), or `none` to clear it.
+    #[arg(long, value_name = "YYYY-MM-DD|none", value_parser = ClearableDate::parse)]
+    pub due_date: Option<ClearableDate>,
     /// Done percentage (0-100).
     #[arg(long)]
     pub done_ratio: Option<u32>,
@@ -438,6 +453,11 @@ pub async fn list(client: &RedmineClient, args: &IssueListArgs) -> Result<IssueL
         .as_deref()
         .map(|v| parse_since("--created-since", v))
         .transpose()?;
+    let closed_since = args
+        .closed_since
+        .as_deref()
+        .map(|v| parse_since("--closed-since", v))
+        .transpose()?;
     let watcher = args.watcher.as_deref().map(parse_watcher).transpose()?;
     let sort = args.sort.as_deref().map(parse_sort).transpose()?;
 
@@ -445,11 +465,13 @@ pub async fn list(client: &RedmineClient, args: &IssueListArgs) -> Result<IssueL
         && (!args.ids.is_empty()
             || updated_since.is_some()
             || created_since.is_some()
+            || closed_since.is_some()
+            || args.parent.is_some()
             || watcher.is_some()
             || sort.is_some())
     {
         return Err(AppError::validation_with_hint(
-            "--search cannot be combined with --id, --updated-since, --created-since, --watcher or --sort",
+            "--search cannot be combined with --id, --parent, --updated-since, --created-since, --closed-since, --watcher or --sort",
             "Text search uses an endpoint without these filters; use --subject or drop --search.",
         ));
     }
@@ -476,6 +498,8 @@ pub async fn list(client: &RedmineClient, args: &IssueListArgs) -> Result<IssueL
         custom_fields,
         updated_since,
         created_since,
+        closed_since,
+        parent: args.parent,
         watcher,
         sort,
         include_relations: args.include_relations,
@@ -549,6 +573,8 @@ pub async fn update(client: &RedmineClient, args: &IssueUpdateArgs) -> Result<Is
         assigned_to_id: args.assigned_to,
         fixed_version_id,
         parent_issue_id: args.parent,
+        start_date: args.start_date,
+        due_date: args.due_date,
         done_ratio: args.done_ratio,
         notes: args.notes.clone(),
         custom_fields,

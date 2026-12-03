@@ -186,7 +186,7 @@ pub(crate) async fn execute_command(
 
         Command::Issue(cmd) => {
             use cli::issue::{AttachmentCommand, IssueCommand, RelationCommand};
-            match cmd {
+            match cmd.as_ref() {
                 IssueCommand::List(args) => {
                     let result = cli::issue::list(client, args).await?;
                     let meta = Meta::paginated(
