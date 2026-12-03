@@ -153,7 +153,9 @@ pub struct AttachmentUploadArgs {
 pub struct IssueListArgs {
     /// Filter by issue ID (repeatable or comma-separated). Matches regardless
     /// of assignee/author/project. Closed issues are included unless
-    /// `--status` is given. Results are capped by `--limit`.
+    /// `--status` or `--query-id` is given (a saved query applies its own
+    /// status filter, which may hide closed issues). Results are capped by
+    /// `--limit`.
     #[arg(long = "id", value_name = "ID", value_delimiter = ',')]
     pub ids: Vec<u32>,
     /// Filter by project (ID or identifier).

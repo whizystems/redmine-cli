@@ -412,7 +412,8 @@ rdm issue list --assigned-to me --status open
 
 ```bash
 # Follow a fixed set of issues, whatever their assignee/author/project.
-# Repeatable or comma-separated; closed issues are included unless --status is given.
+# Repeatable or comma-separated; closed issues are included unless --status or
+# --query-id is given (a saved query applies its own status filter).
 rdm issue list --id 1,2,3
 ```
 
