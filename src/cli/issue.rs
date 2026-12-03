@@ -151,6 +151,11 @@ pub struct AttachmentUploadArgs {
 
 #[derive(Debug, Args)]
 pub struct IssueListArgs {
+    /// Filter by issue ID (repeatable or comma-separated). Matches regardless
+    /// of assignee/author/project. Closed issues are included unless
+    /// `--status` is given. Results are capped by `--limit`.
+    #[arg(long = "id", value_name = "ID", value_delimiter = ',')]
+    pub ids: Vec<u32>,
     /// Filter by project (ID or identifier).
     #[arg(long)]
     pub project: Option<String>,
@@ -435,20 +440,30 @@ pub async fn list(client: &RedmineClient, args: &IssueListArgs) -> Result<IssueL
     let sort = args.sort.as_deref().map(parse_sort).transpose()?;
 
     if args.search.is_some()
-        && (updated_since.is_some()
+        && (!args.ids.is_empty()
+            || updated_since.is_some()
             || created_since.is_some()
             || watcher.is_some()
             || sort.is_some())
     {
         return Err(AppError::validation_with_hint(
-            "--search cannot be combined with --updated-since, --created-since, --watcher or --sort",
+            "--search cannot be combined with --id, --updated-since, --created-since, --watcher or --sort",
             "Text search uses an endpoint without these filters; use --subject or drop --search.",
         ));
     }
 
+    // Redmine hides closed issues unless a status filter is sent. When listing
+    // specific IDs, include every status (unless the user or a saved query
+    // already decides) so a closed issue isn't silently dropped.
+    let status = match (&args.status, args.ids.is_empty(), args.query_id) {
+        (None, false, None) => Some("*".to_string()),
+        _ => args.status.clone(),
+    };
+
     let filters = IssueFilters {
+        ids: args.ids.clone(),
         project: args.project.clone(),
-        status: args.status.clone(),
+        status,
         assigned_to: args.assigned_to.clone(),
         author: args.author.clone(),
         tracker: args.tracker.clone(),
