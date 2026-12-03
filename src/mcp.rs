@@ -405,6 +405,9 @@ mod tests {
             .all(|t| !t.name.starts_with("profile") && t.name != "config"));
         assert!(tools.iter().any(|t| t.name == "issue_attachment_upload"));
         assert!(tools.iter().any(|t| t.name == "time_activities_list"));
+        for name in ["status_list", "tracker_list", "priority_list"] {
+            assert!(tool(&tools, name).read_only, "{name} should be read-only");
+        }
     }
 
     #[test]

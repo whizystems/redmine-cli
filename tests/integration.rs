@@ -1217,3 +1217,90 @@ async fn test_issue_list_search_rejects_change_filters() {
         .code(2)
         .stderr(predicate::str::contains("--search cannot be combined"));
 }
+
+#[tokio::test]
+async fn test_status_list_json() {
+    use wiremock::matchers::{header, method, path};
+    let server = start_mock_server().await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/issue_statuses.json"))
+        .and(header("X-Redmine-API-Key", "test-api-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "issue_statuses": [
+                {"id": 1, "name": "New", "is_closed": false},
+                {"id": 25, "name": "Ready for QA"},
+                {"id": 5, "name": "Closed", "is_closed": true}
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let json = json_stdout(rdm(&server).args(["--format", "json", "status", "list"]));
+    assert_eq!(json["ok"], true);
+    let statuses = json["data"]["issue_statuses"].as_array().unwrap();
+    assert_eq!(statuses.len(), 3);
+    assert_eq!(statuses[1]["id"], 25);
+    assert_eq!(statuses[1]["name"], "Ready for QA");
+    assert_eq!(statuses[1]["is_closed"], false);
+    assert_eq!(statuses[2]["is_closed"], true);
+}
+
+#[tokio::test]
+async fn test_status_list_markdown() {
+    use wiremock::matchers::{method, path};
+    let server = start_mock_server().await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/issue_statuses.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "issue_statuses": [{"id": 25, "name": "Ready for QA", "is_closed": false}]
+        })))
+        .mount(&server)
+        .await;
+
+    rdm(&server)
+        .args(["status", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Ready for QA"))
+        .stdout(predicate::str::contains("Closed"))
+        .stdout(predicate::str::contains("25"));
+}
+
+#[tokio::test]
+async fn test_tracker_and_priority_list_json() {
+    use wiremock::matchers::{method, path};
+    let server = start_mock_server().await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/trackers.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "trackers": [{"id": 1, "name": "Bug", "default_status": {"id": 1, "name": "New"}}]
+        })))
+        .mount(&server)
+        .await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/enumerations/issue_priorities.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "issue_priorities": [{"id": 2, "name": "Normal", "is_default": true, "active": true}]
+        })))
+        .mount(&server)
+        .await;
+
+    let json = json_stdout(rdm(&server).args(["--format", "json", "tracker", "list"]));
+    assert_eq!(json["data"]["trackers"][0]["name"], "Bug");
+    assert_eq!(json["data"]["trackers"][0]["default_status"]["name"], "New");
+
+    let json = json_stdout(rdm(&server).args(["--format", "json", "priority", "list"]));
+    assert_eq!(json["data"]["issue_priorities"][0]["name"], "Normal");
+    assert_eq!(json["data"]["issue_priorities"][0]["is_default"], true);
+}
+
+#[tokio::test]
+async fn test_status_list_dry_run_sends_nothing() {
+    let server = start_mock_server().await;
+    let out = rdm(&server)
+        .args(["--format", "json", "--dry-run", "status", "list"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}

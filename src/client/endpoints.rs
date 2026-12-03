@@ -706,6 +706,38 @@ impl RedmineClient {
         Self::parse_json(response).await
     }
 
+    /// GET a read-only lookup list; under `--dry-run` return `empty` instead.
+    async fn get_lookup<T: serde::de::DeserializeOwned>(&self, path: &str, empty: T) -> Result<T> {
+        if self.dry_run {
+            return Ok(empty);
+        }
+        let response = self.execute(self.request(Method::GET, path)).await?;
+        Self::parse_json(response).await
+    }
+
+    /// List issue statuses (`/issue_statuses.json`).
+    pub async fn list_statuses(&self) -> Result<IssueStatusList> {
+        let empty = IssueStatusList {
+            issue_statuses: vec![],
+        };
+        self.get_lookup("/issue_statuses.json", empty).await
+    }
+
+    /// List trackers (`/trackers.json`).
+    pub async fn list_trackers(&self) -> Result<TrackerList> {
+        let empty = TrackerList { trackers: vec![] };
+        self.get_lookup("/trackers.json", empty).await
+    }
+
+    /// List issue priorities (`/enumerations/issue_priorities.json`).
+    pub async fn list_priorities(&self) -> Result<IssuePriorityList> {
+        let empty = IssuePriorityList {
+            issue_priorities: vec![],
+        };
+        self.get_lookup("/enumerations/issue_priorities.json", empty)
+            .await
+    }
+
     /// List time entries with optional filters.
     pub async fn list_time_entries(&self, filters: TimeEntryFilters) -> Result<TimeEntryList> {
         if self.dry_run {
