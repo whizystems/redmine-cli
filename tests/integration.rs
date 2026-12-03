@@ -1158,6 +1158,56 @@ async fn test_issue_list_invalid_updated_since_is_validation_error() {
 }
 
 #[tokio::test]
+async fn test_issue_list_filter_by_ids() {
+    // Comma-separated and repeated --id join into issue_id, and closed issues
+    // stay visible because status defaults to "*" when IDs are given.
+    let server = start_mock_server().await;
+    mock_issues_list().mount(&server).await;
+
+    rdm(&server)
+        .args([
+            "--format", "json", "issue", "list", "--id", "5,6", "--id", "7",
+        ])
+        .assert()
+        .success();
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let query: std::collections::HashMap<String, String> =
+        requests[0].url.query_pairs().into_owned().collect();
+    assert_eq!(query["issue_id"], "5,6,7");
+    assert_eq!(query["status_id"], "*");
+}
+
+#[tokio::test]
+async fn test_issue_list_ids_respect_explicit_status() {
+    let server = start_mock_server().await;
+    mock_issues_list().mount(&server).await;
+
+    rdm(&server)
+        .args(["--format", "json", "issue", "list", "--id", "5"])
+        .args(["--status", "open"])
+        .assert()
+        .success();
+
+    let requests = server.received_requests().await.unwrap();
+    let query: std::collections::HashMap<String, String> =
+        requests[0].url.query_pairs().into_owned().collect();
+    assert_eq!(query["status_id"], "open");
+}
+
+#[tokio::test]
+async fn test_issue_list_search_rejects_ids() {
+    let server = start_mock_server().await;
+
+    rdm(&server)
+        .args(["issue", "list", "--search", "foo", "--id", "5"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--search cannot be combined"));
+}
+
+#[tokio::test]
 async fn test_issue_list_search_rejects_change_filters() {
     let server = start_mock_server().await;
 

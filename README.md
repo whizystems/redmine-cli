@@ -408,6 +408,15 @@ Error responses follow the same envelope structure:
 rdm issue list --assigned-to me --status open
 ```
 
+### List specific issues by ID
+
+```bash
+# Follow a fixed set of issues, whatever their assignee/author/project.
+# Repeatable or comma-separated; closed issues are included unless --status or
+# --query-id is given (a saved query applies its own status filter).
+rdm issue list --id 1,2,3
+```
+
 ### List issues in a specific project
 
 ```bash

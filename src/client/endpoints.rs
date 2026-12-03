@@ -892,6 +892,10 @@ fn issue_list_path(filters: &IssueFilters) -> String {
         None => "/issues.json".to_string(),
     };
 
+    if !filters.ids.is_empty() {
+        let ids: Vec<String> = filters.ids.iter().map(|i| i.to_string()).collect();
+        params.push(format!("issue_id={}", ids.join(",")));
+    }
     if let Some(status) = &filters.status {
         params.push(format!("status_id={}", status));
     }
@@ -953,6 +957,8 @@ fn issue_list_path(filters: &IssueFilters) -> String {
 /// Issue list filters.
 #[derive(Debug, Clone, Default)]
 pub struct IssueFilters {
+    /// Restrict to these issue IDs (`issue_id=1,2,3`).
+    pub ids: Vec<u32>,
     pub project: Option<String>,
     pub status: Option<String>,
     pub assigned_to: Option<String>,
@@ -1021,6 +1027,18 @@ mod tests {
         assert_eq!(
             issue_list_path(&IssueFilters::new()),
             "/issues.json?limit=25&offset=0"
+        );
+    }
+
+    #[test]
+    fn issue_list_path_ids() {
+        let filters = IssueFilters {
+            ids: vec![1, 2, 3],
+            ..IssueFilters::new()
+        };
+        assert_eq!(
+            issue_list_path(&filters),
+            "/issues.json?limit=25&offset=0&issue_id=1,2,3"
         );
     }
 
