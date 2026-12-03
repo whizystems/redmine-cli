@@ -200,6 +200,8 @@ rdm time create --issue 123 --hours 2.5 --activity Development --comment "Implem
 | `rdm issue relation remove --relation-id <id>` | Remove a relation |
 
 **Issue list filters:**
+- `--id <id>` - Only these issues (repeatable or comma-separated; closed issues included unless `--status`/`--query-id` is given)
+- `--parent <id>` - Only direct subtasks of this issue (add `--status '*'` to include closed ones)
 - `--project <id>` - Filter by project
 - `--status <open|closed|*|id>` - Filter by status
 - `--assigned-to <me|id>` - Filter by assignee
@@ -212,6 +214,7 @@ rdm time create --issue 123 --hours 2.5 --activity Development --comment "Implem
 - `--cf <id>=<value>` - Filter by custom field (repeatable)
 - `--updated-since <timestamp|date>` - Only issues updated at/after this time (ISO 8601, e.g. `2026-12-02T10:00:00Z`, or `YYYY-MM-DD`)
 - `--created-since <timestamp|date>` - Only issues created at/after this time
+- `--closed-since <timestamp|date>` - Only issues closed at/after this time (add `--status closed` or `--status '*'`)
 - `--watcher <me|id>` - Filter by watcher
 - `--sort <field[:desc]>` - Sort order, comma-separated for several keys (e.g. `updated_on:desc`)
 - `--include-relations` - Embed each issue's `relations` in the output
@@ -224,12 +227,16 @@ rdm issue list --assigned-to me --status "*" --updated-since 2026-12-02T10:00:00
 
 ### Relations and parent issues
 
+`issue get` and `issue list` JSON carry `closed_on` (`null` while the issue is open); `issue get` shows it as "Closed".
+
 `rdm issue get` includes the issue's `parent` (`{id}`, when set) and `relations` (`[{id, issue_id, issue_to_id, relation_type, delay}]`, Redmine's shape). `issue list` always carries `parent`; add `--include-relations` for `relations`.
 
 Relation types: `relates`, `duplicates`, `duplicated`, `blocks`, `blocked`, `precedes`, `follows`, `copied_to`, `copied_from`. `--delay` applies to `precedes`/`follows`.
 
 Set a parent with `rdm issue create --parent <id>` or `rdm issue update --id <id> --parent <id>`; clear it with `--parent none`.
 Unassign an issue with `rdm issue update --id <id> --assigned-to none`.
+Set or clear dates with `rdm issue update --id <id> --start-date <YYYY-MM-DD|none> --due-date <YYYY-MM-DD|none>`.
+List an epic's subtasks with `rdm issue list --parent <id> --status '*'`.
 
 ### Saved Queries
 

@@ -1304,3 +1304,175 @@ async fn test_status_list_dry_run_sends_nothing() {
     assert!(out.status.success(), "{:?}", out);
     assert!(server.received_requests().await.unwrap().is_empty());
 }
+
+// === Issue dates, parent filter, closed_on (#40, #41, #42) ===
+
+#[tokio::test]
+async fn test_issue_update_sets_and_clears_dates() {
+    let server = start_mock_server().await;
+    mock_issue_update(
+        serde_json::json!({"start_date": "", "due_date": "2026-11-18"}),
+        ResponseTemplate::new(204),
+    )
+    .mount(&server)
+    .await;
+
+    rdm(&server)
+        .args(["issue", "update", "--id", "123"])
+        .args(["--start-date", "none", "--due-date", "2026-11-18"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Issue #123 has been updated"));
+}
+
+#[tokio::test]
+async fn test_issue_update_invalid_date_sends_nothing() {
+    let server = start_mock_server().await;
+
+    rdm(&server)
+        .args(["issue", "update", "--id", "123", "--due-date", "18/11/2026"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("YYYY-MM-DD"));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_issue_update_dates_dry_run() {
+    let server = start_mock_server().await;
+
+    let json = json_stdout(rdm(&server).args([
+        "--format",
+        "json",
+        "--dry-run",
+        "issue",
+        "update",
+        "--id",
+        "123",
+        "--due-date",
+        "none",
+    ]));
+    assert_eq!(json["data"]["dry_run"], true);
+    assert_eq!(json["data"]["body"]["issue"]["due_date"], "");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_issue_update_date_refusal_is_reported() {
+    let server = start_mock_server().await;
+    mock_issue_update(
+        serde_json::json!({"due_date": "2026-10-01"}),
+        ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "errors": ["Due date must be greater than start date"]
+        })),
+    )
+    .mount(&server)
+    .await;
+
+    rdm(&server)
+        .args(["issue", "update", "--id", "123", "--due-date", "2026-10-01"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "Due date must be greater than start date",
+        ));
+}
+
+#[tokio::test]
+async fn test_issue_list_parent_and_closed_since_reach_query_string() {
+    let server = start_mock_server().await;
+    mock_issues_list().mount(&server).await;
+
+    rdm(&server)
+        .args(["--format", "json", "issue", "list", "--parent", "6522"])
+        .args(["--status", "*", "--closed-since", "2026-11-01"])
+        .assert()
+        .success();
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let query: std::collections::HashMap<String, String> =
+        requests[0].url.query_pairs().into_owned().collect();
+    assert_eq!(query["parent_id"], "6522");
+    assert_eq!(query["status_id"], "*");
+    assert_eq!(query["closed_on"], ">=2026-11-01");
+}
+
+#[tokio::test]
+async fn test_issue_list_parent_keeps_default_status() {
+    let server = start_mock_server().await;
+    mock_issues_list().mount(&server).await;
+
+    rdm(&server)
+        .args(["--format", "json", "issue", "list", "--parent", "6522"])
+        .assert()
+        .success();
+
+    let requests = server.received_requests().await.unwrap();
+    let query: std::collections::HashMap<String, String> =
+        requests[0].url.query_pairs().into_owned().collect();
+    assert_eq!(query["parent_id"], "6522");
+    assert!(!query.contains_key("status_id"));
+}
+
+#[tokio::test]
+async fn test_issue_list_search_rejects_parent() {
+    let server = start_mock_server().await;
+
+    rdm(&server)
+        .args(["issue", "list", "--search", "foo", "--parent", "1"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("--search cannot be combined"));
+}
+
+#[tokio::test]
+async fn test_issue_closed_on_in_get_and_list() {
+    use wiremock::matchers::{method, path};
+    let server = start_mock_server().await;
+    let issue = |id: u32, closed_on: serde_json::Value| {
+        serde_json::json!({
+            "id": id,
+            "subject": "Subtask",
+            "project": {"id": 188, "name": "P"},
+            "status": {"id": 5, "name": "Closed"},
+            "priority": {"id": 2, "name": "Normal"},
+            "parent": {"id": 6522},
+            "closed_on": closed_on
+        })
+    };
+    wiremock::Mock::given(method("GET"))
+        .and(path("/issues/6753.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"issue": issue(6753, "2026-11-18T07:22:07Z".into())}),
+        ))
+        .mount(&server)
+        .await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/issues.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "issues": [issue(6753, "2026-11-18T07:22:07Z".into()), issue(6754, serde_json::Value::Null)],
+            "total_count": 2, "offset": 0, "limit": 25
+        })))
+        .mount(&server)
+        .await;
+
+    let json = json_stdout(rdm(&server).args(["--format", "json", "issue", "get", "--id", "6753"]));
+    assert_eq!(json["data"]["closed_on"], "2026-11-18T07:22:07Z");
+
+    rdm(&server)
+        .args(["issue", "get", "--id", "6753"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "| Closed | 2026-11-18T07:22:07Z |",
+        ));
+
+    let json =
+        json_stdout(rdm(&server).args(["--format", "json", "issue", "list", "--parent", "6522"]));
+    let issues = json["data"]["issues"].as_array().unwrap();
+    assert_eq!(issues[0]["closed_on"], "2026-11-18T07:22:07Z");
+    assert_eq!(issues[0]["parent"]["id"], 6522);
+    assert!(issues[1]["closed_on"].is_null());
+    assert!(issues[1].as_object().unwrap().contains_key("closed_on"));
+}

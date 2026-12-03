@@ -963,6 +963,15 @@ fn issue_list_path(filters: &IssueFilters) -> String {
             urlencoding::encode(&format!(">={}", since))
         ));
     }
+    if let Some(parent) = filters.parent {
+        params.push(format!("parent_id={}", parent));
+    }
+    if let Some(since) = &filters.closed_since {
+        params.push(format!(
+            "closed_on={}",
+            urlencoding::encode(&format!(">={}", since))
+        ));
+    }
     if let Some(since) = &filters.created_since {
         params.push(format!(
             "created_on={}",
@@ -1004,6 +1013,10 @@ pub struct IssueFilters {
     pub updated_since: Option<String>,
     /// `created_on>=` lower bound (validated ISO 8601 date or timestamp).
     pub created_since: Option<String>,
+    /// `closed_on>=` lower bound (validated ISO 8601 date or timestamp).
+    pub closed_since: Option<String>,
+    /// Only direct subtasks of this issue (`parent_id`).
+    pub parent: Option<u32>,
     /// Watcher user ID or "me".
     pub watcher: Option<String>,
     /// Redmine `sort` expression, e.g. `updated_on:desc`.
@@ -1059,6 +1072,20 @@ mod tests {
         assert_eq!(
             issue_list_path(&IssueFilters::new()),
             "/issues.json?limit=25&offset=0"
+        );
+    }
+
+    #[test]
+    fn issue_list_path_parent_and_closed_since() {
+        let filters = IssueFilters {
+            parent: Some(6522),
+            status: Some("*".into()),
+            closed_since: Some("2026-11-01".into()),
+            ..IssueFilters::new()
+        };
+        assert_eq!(
+            issue_list_path(&filters),
+            "/issues.json?limit=25&offset=0&status_id=*&parent_id=6522&closed_on=%3E%3D2026-11-01"
         );
     }
 
