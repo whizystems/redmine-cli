@@ -2,10 +2,13 @@
 
 pub mod issue;
 pub mod ping;
+pub mod priority;
 pub mod profile;
 pub mod project;
 pub mod query;
+pub mod status;
 pub mod time;
+pub mod tracker;
 pub mod user;
 pub mod version;
 
@@ -105,6 +108,18 @@ pub enum Command {
     /// Time entry commands.
     #[command(subcommand)]
     Time(time::TimeCommand),
+
+    /// Issue status commands (names and closed flags for status IDs).
+    #[command(subcommand)]
+    Status(status::StatusCommand),
+
+    /// Tracker commands.
+    #[command(subcommand)]
+    Tracker(tracker::TrackerCommand),
+
+    /// Issue priority commands.
+    #[command(subcommand)]
+    Priority(priority::PriorityCommand),
 
     /// User commands.
     #[command(subcommand)]

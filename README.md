@@ -248,6 +248,16 @@ Run a saved query via `--query-id` on `issue list` or `time list`. Project-scope
 
 Set an issue's target version with `rdm issue update --id <id> --version <id|name>` (names resolve within the issue's project).
 
+### Statuses, Trackers and Priorities
+
+| Command | Description |
+|---------|-------------|
+| `rdm status list` | List issue statuses (`id`, `name`, `is_closed`) |
+| `rdm tracker list` | List trackers (`id`, `name`, `default_status`) |
+| `rdm priority list` | List issue priorities (`id`, `name`, `is_default`) |
+
+Use these to turn the numeric IDs in issue journal details (e.g. `status_id: 5 → 25`) into names, including statuses no issue currently has. JSON output is Redmine's shape under `data` (`issue_statuses`, `trackers`, `issue_priorities`). Read-only; any authenticated user can call them.
+
 ### Time Entries
 
 | Command | Description |

@@ -3,6 +3,7 @@
 pub mod attachment;
 mod custom_field;
 mod issue;
+mod lookup;
 mod project;
 mod query;
 mod relation;
@@ -24,6 +25,11 @@ pub use issue::{
 };
 // Re-export for internal use by client/endpoints.rs
 pub(crate) use issue::SearchResults;
+#[allow(unused_imports)]
+pub use lookup::{
+    DefaultStatus, IssuePriorityList, IssueStatusList, PriorityEntry, StatusEntry, TrackerEntry,
+    TrackerList,
+};
 pub use project::{Project, ProjectList, ProjectResponse};
 #[allow(unused_imports)]
 pub use query::{Query, QueryList};

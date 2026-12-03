@@ -249,6 +249,21 @@ pub(crate) async fn execute_command(
             }
         }
 
+        Command::Status(cli::status::StatusCommand::List) => {
+            let result = cli::status::list(client).await?;
+            Ok(format.format_success(result, Meta::default()))
+        }
+
+        Command::Tracker(cli::tracker::TrackerCommand::List) => {
+            let result = cli::tracker::list(client).await?;
+            Ok(format.format_success(result, Meta::default()))
+        }
+
+        Command::Priority(cli::priority::PriorityCommand::List) => {
+            let result = cli::priority::list(client).await?;
+            Ok(format.format_success(result, Meta::default()))
+        }
+
         Command::Version(cmd) => {
             use cli::version::VersionCommand;
             match cmd {
