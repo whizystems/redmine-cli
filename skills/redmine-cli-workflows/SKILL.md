@@ -84,7 +84,7 @@ Configuration precedence:
 
 To read from another instance, prefer `rdm --profile <name> ...` over `profile use`, which changes shared state.
 
-Use markdown by default for human summaries. Use JSON for selection, branching, pagination, or pipelines.
+Use the default (human-readable) output for summaries. Use `--format json` for selection, branching, pagination, or pipelines. This is the CLI's output format only; it says nothing about the markup Redmine renders in issue text (see [Text Formatting](#text-formatting)).
 
 ```bash
 rdm issue get --id 123
@@ -249,6 +249,27 @@ Supported `--group-by` values:
 - `spent_on`
 - `cf_<id>`
 
+## Text Formatting
+
+`rdm` sends `--description`, `--notes` and `--comment` as raw strings. Redmine renders issue descriptions and notes with the instance's global text formatting setting: Textile, Markdown, or CommonMark Markdown (GitHub Flavored). Time-entry `--comment` is a short single-line plain-text field; never put markup there. Do not assume Markdown.
+
+Neither the Redmine REST API nor `rdm` exposes the setting (`rdm ping` and `rdm config` don't show it). Before writing multi-line or formatted text:
+
+1. Use the format the user names, if they do.
+2. Otherwise inspect existing text on the same instance: `rdm issue get --id <id> --format json` on a few recent issues and look at `description` and journal `notes`. `h2.`, `<pre>`, `@code@`, `"text":url` mean Textile; `##`, fenced code blocks, `[text](url)` mean Markdown.
+3. If still unknown, write plain text: short paragraphs separated by blank lines, no headings, lists, or code blocks.
+
+| Element     | Textile                        | Markdown / CommonMark           |
+|-------------|--------------------------------|---------------------------------|
+| Heading     | `h2. Title`                    | `## Title`                      |
+| List        | `* item` (`# item` numbered)   | `- item` (`1. item` numbered)   |
+| Code block  | `<pre>code</pre>`              | fenced block (```` ``` ````)    |
+| Inline code | `@code@`                       | `` `code` ``                    |
+| Link        | `"text":https://example.com`   | `[text](https://example.com)`   |
+| Bold        | `*bold*`                       | `**bold**`                      |
+
+Both render `#123` as an issue link. Pass real newlines (a here-doc, or `$'line1\n\nline2'` in bash), not a literal `\n`.
+
 ## Custom Fields
 
 Use repeatable `--cf <id>=<value>` arguments for:
@@ -297,7 +318,7 @@ Prefer:
 - `rdm time activities list` before `rdm time create` if activity naming is uncertain
 - `rdm me` or `rdm user me` before using `me` in filters or assignments
 
-Use `--dry-run` to preview write requests (create, update, delete, relation add/remove). It sends nothing and exits `0`: markdown prints `DRY RUN: <METHOD> <path> (no request sent)` and the body; JSON returns a success envelope whose `data` has the fields `dry_run` (always `true`), `method`, `path` and `body` (omitted for DELETE), e.g. `{"ok": true, "data": {"dry_run": true, "method": "PUT", "path": "/issues/123.json", "body": {"issue": {"notes": "x"}}}}`. Read-only `get` commands and attachment commands refuse `--dry-run` with a validation error (exit `2`). `--dry-run` is not available in MCP mode.
+Use `--dry-run` to preview write requests (create, update, delete, relation add/remove). It sends nothing and exits `0`: the default output prints `DRY RUN: <METHOD> <path> (no request sent)` and the body; JSON returns a success envelope whose `data` has the fields `dry_run` (always `true`), `method`, `path` and `body` (omitted for DELETE), e.g. `{"ok": true, "data": {"dry_run": true, "method": "PUT", "path": "/issues/123.json", "body": {"issue": {"notes": "x"}}}}`. Read-only `get` commands and attachment commands refuse `--dry-run` with a validation error (exit `2`). `--dry-run` is not available in MCP mode.
 
 ## Error Handling
 
@@ -313,7 +334,8 @@ Stable exit codes:
 
 - updating an issue before resolving the correct issue ID
 - guessing project IDs, user IDs, status IDs, tracker IDs, priority IDs, activity IDs, or custom-field IDs
-- using markdown output when exact downstream parsing is required
+- using the default (human-readable) output when exact downstream parsing is required
+- writing Markdown into `--description` or `--notes` without checking the instance's text formatting (Textile instances render it as garbage)
 - assuming `--search` combines with all issue-list filters
 - treating a `--dry-run` success as a performed write (check `data.dry_run` in JSON)
 - running a project-scoped saved query without `--project` (returns 404)
