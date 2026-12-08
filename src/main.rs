@@ -122,6 +122,8 @@ async fn handle_profile_command(
     let result = match cmd {
         ProfileCommand::Add(args) => cli::profile::add_profile(args, global_api_key, paths)
             .map(|r| format.format_success(r, Meta::default())),
+        ProfileCommand::Set(args) => cli::profile::set_profile(args, paths)
+            .map(|r| format.format_success(r, Meta::default())),
         ProfileCommand::Use(args) => cli::profile::use_profile(args, paths)
             .map(|r| format.format_success(r, Meta::default())),
         ProfileCommand::List => {

@@ -5,14 +5,16 @@ use std::io::{BufRead, IsTerminal};
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
-use crate::config::{Config, ConfigPaths, Profile, ProfileStore};
+use crate::config::{Config, ConfigPaths, Profile, ProfileStore, TextFormatting};
 use crate::error::{AppError, Result};
 use crate::output::{markdown::markdown_table, MarkdownOutput, Meta};
 
 #[derive(Debug, Subcommand)]
 pub enum ProfileCommand {
-    /// Add a new profile.
+    /// Add a new profile (replaces an existing one with the same name).
     Add(ProfileAdd),
+    /// Change settings of an existing profile.
+    Set(ProfileSet),
     /// Set the active profile.
     Use(ProfileUse),
     /// List all profiles.
@@ -38,6 +40,25 @@ pub struct ProfileAdd {
     /// --api-key and REDMINE_API_KEY).
     #[arg(long)]
     pub api_key_stdin: bool,
+    /// The instance's text formatting setting (Administration > Settings >
+    /// General), shown by `rdm config` so callers know which markup to write
+    /// in descriptions and notes. Redmine's API does not expose it.
+    #[arg(long, value_enum)]
+    pub text_formatting: Option<TextFormatting>,
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("change").required(true).args(["text_formatting", "unset_text_formatting"])))]
+pub struct ProfileSet {
+    /// Profile name.
+    #[arg(long)]
+    pub name: String,
+    /// The instance's text formatting setting.
+    #[arg(long, value_enum)]
+    pub text_formatting: Option<TextFormatting>,
+    /// Remove the stored text formatting.
+    #[arg(long)]
+    pub unset_text_formatting: bool,
 }
 
 #[derive(Debug, Args)]
@@ -62,6 +83,7 @@ pub struct ProfileAdded {
     pub name: String,
     pub url: String,
     pub is_active: bool,
+    pub text_formatting: Option<TextFormatting>,
 }
 
 impl MarkdownOutput for ProfileAdded {
@@ -70,12 +92,36 @@ impl MarkdownOutput for ProfileAdded {
         output.push_str("## Profile Added\n\n");
         output.push_str(&format!("- **Name**: {}\n", self.name));
         output.push_str(&format!("- **URL**: {}\n", self.url));
+        if let Some(tf) = self.text_formatting {
+            output.push_str(&format!("- **Text Formatting**: {}\n", tf));
+        }
         if self.is_active {
             output.push_str("- **Status**: Active\n");
         }
         output.push_str("\n*Use `rdm ping` to test the connection*\n");
         output
     }
+}
+
+/// Result of profile set command.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfileUpdated {
+    pub name: String,
+    pub text_formatting: Option<TextFormatting>,
+}
+
+impl MarkdownOutput for ProfileUpdated {
+    fn to_markdown(&self, _meta: &Meta) -> String {
+        format!(
+            "## Profile Updated\n\n- **Name**: {}\n- **Text Formatting**: {}\n",
+            self.name,
+            text_formatting_label(self.text_formatting)
+        )
+    }
+}
+
+fn text_formatting_label(tf: Option<TextFormatting>) -> &'static str {
+    tf.map_or("not set", TextFormatting::as_str)
 }
 
 /// Result of profile use command.
@@ -105,6 +151,7 @@ pub struct ProfileInfo {
     pub name: String,
     pub url: String,
     pub is_active: bool,
+    pub text_formatting: Option<TextFormatting>,
 }
 
 impl MarkdownOutput for ProfileList {
@@ -118,7 +165,7 @@ impl MarkdownOutput for ProfileList {
             return output;
         }
 
-        let headers = &["Name", "URL", "Active"];
+        let headers = &["Name", "URL", "Text Formatting", "Active"];
         let rows: Vec<Vec<String>> = self
             .profiles
             .iter()
@@ -126,6 +173,9 @@ impl MarkdownOutput for ProfileList {
                 vec![
                     p.name.clone(),
                     p.url.clone(),
+                    p.text_formatting
+                        .map_or("-", TextFormatting::as_str)
+                        .to_string(),
                     if p.is_active { "Yes" } else { "-" }.to_string(),
                 ]
             })
@@ -158,6 +208,8 @@ pub struct ConfigInfo {
     pub api_key_redacted: String,
     pub source: String,
     pub profile_name: Option<String>,
+    /// From the profile in use; `null` when unset or no profile is used.
+    pub text_formatting: Option<TextFormatting>,
 }
 
 impl MarkdownOutput for ConfigInfo {
@@ -170,6 +222,10 @@ impl MarkdownOutput for ConfigInfo {
         if let Some(name) = &self.profile_name {
             output.push_str(&format!("- **Profile**: {}\n", name));
         }
+        output.push_str(&format!(
+            "- **Text Formatting**: {}\n",
+            text_formatting_label(self.text_formatting)
+        ));
         output
     }
 }
@@ -194,13 +250,30 @@ pub fn add_profile(
     let mut store = ProfileStore::load(&paths.config_file)?;
     let is_first = store.profiles.is_empty();
 
-    store.add(Profile::new(&args.name, &args.url, &api_key));
+    store.add(
+        Profile::new(&args.name, &args.url, &api_key).with_text_formatting(args.text_formatting),
+    );
     store.save(&paths.config_file)?;
 
     Ok(ProfileAdded {
         name: args.name.clone(),
         url: args.url.clone(),
         is_active: is_first,
+        text_formatting: args.text_formatting,
+    })
+}
+
+/// Execute profile set command.
+pub fn set_profile(args: &ProfileSet, paths: &ConfigPaths) -> Result<ProfileUpdated> {
+    let mut store = ProfileStore::load(&paths.config_file)?;
+    let profile = store.get_mut(&args.name)?;
+    // The arg group guarantees exactly one of the two is given.
+    profile.text_formatting = args.text_formatting;
+    store.save(&paths.config_file)?;
+
+    Ok(ProfileUpdated {
+        name: args.name.clone(),
+        text_formatting: args.text_formatting,
     })
 }
 
@@ -267,6 +340,7 @@ pub fn list_profiles(paths: &ConfigPaths) -> Result<ProfileList> {
             name: p.name.clone(),
             url: p.url.clone(),
             is_active: store.active.as_ref() == Some(&p.name),
+            text_formatting: p.text_formatting,
         })
         .collect();
 
@@ -302,6 +376,7 @@ pub fn show_config(config: &Config) -> ConfigInfo {
         api_key_redacted: config.redacted_api_key(),
         source: source.to_string(),
         profile_name: config.profile_name.clone(),
+        text_formatting: config.text_formatting,
     }
 }
 
@@ -326,7 +401,97 @@ mod tests {
             url: "https://redmine.example.com".into(),
             api_key: api_key.map(Into::into),
             api_key_stdin,
+            text_formatting: None,
         }
+    }
+
+    #[derive(clap::Parser)]
+    struct TestCli {
+        #[command(subcommand)]
+        cmd: ProfileCommand,
+    }
+
+    fn parse(args: &[&str]) -> std::result::Result<ProfileCommand, clap::Error> {
+        use clap::Parser;
+        TestCli::try_parse_from(std::iter::once("profile").chain(args.iter().copied()))
+            .map(|c| c.cmd)
+    }
+
+    #[test]
+    fn add_parses_text_formatting() {
+        let cmd = parse(&[
+            "add",
+            "--name",
+            "w",
+            "--url",
+            "u",
+            "--api-key",
+            "k",
+            "--text-formatting",
+            "common_mark",
+        ])
+        .unwrap();
+        let ProfileCommand::Add(a) = cmd else {
+            panic!()
+        };
+        assert_eq!(a.text_formatting, Some(TextFormatting::CommonMark));
+    }
+
+    #[test]
+    fn text_formatting_rejects_unknown_value() {
+        let err = parse(&["set", "--name", "w", "--text-formatting", "html"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+
+    #[test]
+    fn set_requires_exactly_one_change() {
+        assert!(parse(&["set", "--name", "w"]).is_err());
+        assert!(parse(&[
+            "set",
+            "--name",
+            "w",
+            "--text-formatting",
+            "textile",
+            "--unset-text-formatting",
+        ])
+        .is_err());
+        assert!(parse(&["set", "--name", "w", "--unset-text-formatting"]).is_ok());
+    }
+
+    #[test]
+    fn set_profile_updates_and_unsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ConfigPaths {
+            config_dir: dir.path().to_path_buf(),
+            config_file: dir.path().join("config.toml"),
+            cache_dir: dir.path().join("cache"),
+        };
+        let mut store = ProfileStore::default();
+        store.add(Profile::new("w", "https://w.example.com", "k"));
+        store.save(&paths.config_file).unwrap();
+
+        let set = |tf, unset| ProfileSet {
+            name: "w".into(),
+            text_formatting: tf,
+            unset_text_formatting: unset,
+        };
+        set_profile(&set(Some(TextFormatting::Textile), false), &paths).unwrap();
+        let loaded = ProfileStore::load(&paths.config_file).unwrap();
+        assert_eq!(
+            loaded.get("w").unwrap().text_formatting,
+            Some(TextFormatting::Textile)
+        );
+        assert_eq!(loaded.get("w").unwrap().api_key, "k");
+
+        set_profile(&set(None, true), &paths).unwrap();
+        let loaded = ProfileStore::load(&paths.config_file).unwrap();
+        assert_eq!(loaded.get("w").unwrap().text_formatting, None);
+
+        let missing = ProfileSet {
+            name: "nope".into(),
+            ..set(None, true)
+        };
+        assert!(set_profile(&missing, &paths).is_err());
     }
 
     fn no_prompt() -> std::io::Result<String> {

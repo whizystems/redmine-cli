@@ -1,10 +1,43 @@
 //! Profile management for multiple Redmine instances.
 
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 
 use crate::error::{AppError, Result};
+
+/// Markup a Redmine instance renders issue descriptions and notes with
+/// (Administration > Settings > General > Text formatting). Values match
+/// Redmine's own identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum TextFormatting {
+    /// Textile.
+    Textile,
+    /// Markdown (Redcarpet).
+    Markdown,
+    /// CommonMark Markdown (GitHub Flavored).
+    #[value(name = "common_mark")]
+    CommonMark,
+}
+
+impl TextFormatting {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Textile => "textile",
+            Self::Markdown => "markdown",
+            Self::CommonMark => "common_mark",
+        }
+    }
+}
+
+impl fmt::Display for TextFormatting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// A single Redmine profile with connection details.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,6 +48,10 @@ pub struct Profile {
     pub url: String,
     /// API key for authentication.
     pub api_key: String,
+    /// The instance's text formatting, maintained by the user (Redmine's API
+    /// does not expose it). `None` means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_formatting: Option<TextFormatting>,
 }
 
 impl Profile {
@@ -28,7 +65,14 @@ impl Profile {
             name: name.into(),
             url: url.into(),
             api_key: api_key.into(),
+            text_formatting: None,
         }
+    }
+
+    /// Set the text formatting.
+    pub fn with_text_formatting(mut self, text_formatting: Option<TextFormatting>) -> Self {
+        self.text_formatting = text_formatting;
+        self
     }
 
     /// Redact the API key for display.
@@ -132,6 +176,17 @@ impl ProfileStore {
         self.profiles.get(name)
     }
 
+    /// Get a mutable profile by name, or a not-found error.
+    pub fn get_mut(&mut self, name: &str) -> Result<&mut Profile> {
+        self.profiles.get_mut(name).ok_or_else(|| {
+            AppError::not_found_with_hint(
+                "Profile",
+                name,
+                "Use `rdm profile list` to see available profiles.",
+            )
+        })
+    }
+
     /// List all profile names.
     pub fn list(&self) -> Vec<&str> {
         self.profiles.keys().map(|s| s.as_str()).collect()
@@ -175,6 +230,31 @@ mod tests {
         let loaded = ProfileStore::load(&path).unwrap();
         assert_eq!(loaded.active, Some("test".to_string()));
         assert!(loaded.profiles.contains_key("test"));
+    }
+
+    #[test]
+    fn test_text_formatting_round_trip() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+
+        let mut store = ProfileStore::default();
+        store.add(
+            Profile::new("a", "https://a.example.com", "k")
+                .with_text_formatting(Some(TextFormatting::CommonMark)),
+        );
+        store.add(Profile::new("b", "https://b.example.com", "k"));
+        store.save(&path).unwrap();
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("text_formatting = \"common_mark\""));
+        assert_eq!(raw.matches("text_formatting").count(), 1);
+
+        let loaded = ProfileStore::load(&path).unwrap();
+        assert_eq!(
+            loaded.get("a").unwrap().text_formatting,
+            Some(TextFormatting::CommonMark)
+        );
+        assert_eq!(loaded.get("b").unwrap().text_formatting, None);
     }
 
     #[test]

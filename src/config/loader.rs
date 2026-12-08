@@ -3,7 +3,7 @@
 use directories::ProjectDirs;
 use std::path::PathBuf;
 
-use super::profile::ProfileStore;
+use super::profile::{ProfileStore, TextFormatting};
 use crate::error::{AppError, Result};
 
 /// Cross-platform configuration paths.
@@ -66,6 +66,8 @@ pub struct Config {
     pub api_key: String,
     /// Profile name if loaded from config.
     pub profile_name: Option<String>,
+    /// Text formatting of the profile in use, if set.
+    pub text_formatting: Option<TextFormatting>,
 }
 
 impl Config {
@@ -102,6 +104,7 @@ pub fn load_config(
     let mut url = cli_url.map(str::to_string);
     let mut api_key = cli_api_key.map(str::to_string);
     let mut profile_name = None;
+    let mut text_formatting = None;
 
     // A selected profile beats env vars: it is a deliberate per-command
     // choice, so an unknown name is an error, never a silent fallthrough.
@@ -119,6 +122,7 @@ pub fn load_config(
         url.get_or_insert_with(|| profile.url.clone());
         api_key.get_or_insert_with(|| profile.api_key.clone());
         profile_name = Some(profile.name.clone());
+        text_formatting = profile.text_formatting;
     }
 
     if url.is_none() {
@@ -134,6 +138,7 @@ pub fn load_config(
             url.get_or_insert_with(|| profile.url.clone());
             api_key.get_or_insert_with(|| profile.api_key.clone());
             profile_name = Some(profile.name.clone());
+            text_formatting = profile.text_formatting;
         }
     }
 
@@ -142,6 +147,7 @@ pub fn load_config(
             url,
             api_key,
             profile_name,
+            text_formatting,
         }),
         _ => Err(AppError::config_with_hint(
             "No Redmine credentials configured",
