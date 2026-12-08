@@ -66,7 +66,7 @@ rdm time --help
 Core command groups:
 
 - General: `ping`, `me`, `config`
-- Profiles: `profile add`, `profile use`, `profile list`, `profile delete`
+- Profiles: `profile add`, `profile set`, `profile use`, `profile list`, `profile delete`
 - Projects: `project list`, `project get`
 - Issues: `issue list`, `issue get`, `issue create`, `issue update`
 - Relations: `issue relation list`, `issue relation add`, `issue relation remove`
@@ -253,11 +253,12 @@ Supported `--group-by` values:
 
 `rdm` sends `--description`, `--notes` and `--comment` as raw strings. Redmine renders issue descriptions and notes with the instance's global text formatting setting: Textile, Markdown, or CommonMark Markdown (GitHub Flavored). Time-entry `--comment` is a short single-line plain-text field; never put markup there. Do not assume Markdown.
 
-Neither the Redmine REST API nor `rdm` exposes the setting (`rdm ping` and `rdm config` don't show it). Before writing multi-line or formatted text:
+The Redmine REST API does not expose the setting. Users can record it on their profile (`rdm profile add ... --text-formatting <textile|markdown|common_mark>` or `rdm profile set --name <name> --text-formatting <value>`); `rdm config` then shows it, `null` in JSON when unset. Before writing multi-line or formatted text:
 
 1. Use the format the user names, if they do.
-2. Otherwise inspect existing text on the same instance: `rdm issue get --id <id> --format json` on a few recent issues and look at `description` and journal `notes`. `h2.`, `<pre>`, `@code@`, `"text":url` mean Textile; `##`, fenced code blocks, `[text](url)` mean Markdown.
-3. If still unknown, write plain text: short paragraphs separated by blank lines, no headings, lists, or code blocks.
+2. Otherwise run `rdm config --format json` and use `data.text_formatting` if it is set (`markdown` and `common_mark` both take Markdown syntax).
+3. Otherwise inspect existing text on the same instance: `rdm issue get --id <id> --format json` on a few recent issues and look at `description` and journal `notes`. `h2.`, `<pre>`, `@code@`, `"text":url` mean Textile; `##`, fenced code blocks, `[text](url)` mean Markdown. Suggest the user store what you found with `rdm profile set`; don't set it yourself.
+4. If still unknown, write plain text: short paragraphs separated by blank lines, no headings, lists, or code blocks.
 
 | Element     | Textile                        | Markdown / CommonMark           |
 |-------------|--------------------------------|---------------------------------|

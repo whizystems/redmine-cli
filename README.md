@@ -171,6 +171,7 @@ rdm time create --issue 123 --hours 2.5 --activity Development --comment "Implem
 | Command | Description |
 |---------|-------------|
 | `rdm profile add` | Add a new profile |
+| `rdm profile set` | Change an existing profile's settings (e.g. `--text-formatting`) |
 | `rdm profile use <name>` | Set the active profile |
 | `rdm profile list` | List all profiles |
 | `rdm profile delete` | Delete a profile |
@@ -323,6 +324,19 @@ rdm profile list
 rdm --profile work issue list
 REDMINE_PROFILE=work rdm issue list
 ```
+
+#### Text formatting
+
+Redmine renders descriptions and notes with an instance-wide text formatting setting (Administration > Settings > General) that its API does not expose. Record it on the profile so `rdm config` can tell scripts and agents which markup to write:
+
+```bash
+rdm profile add --name work --url https://work.redmine.com --text-formatting common_mark
+rdm profile set --name work --text-formatting textile   # textile | markdown | common_mark
+rdm profile set --name work --unset-text-formatting
+rdm config --format json                                 # data.text_formatting, null when unset
+```
+
+It is a plain stored value, never auto-detected: update it if the admin changes the setting. It applies only when the URL comes from the profile: with `--url` or `REDMINE_URL` pointing elsewhere it is `null`, even if the API key comes from a profile.
 
 ### Configuration Precedence
 
