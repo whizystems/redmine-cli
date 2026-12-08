@@ -336,7 +336,7 @@ rdm profile set --name work --unset-text-formatting
 rdm config --format json                                 # data.text_formatting, null when unset
 ```
 
-It is a plain stored value, never auto-detected: update it if the admin changes the setting. Only profiles carry it, so it is `null` when credentials come solely from flags or environment variables.
+It is a plain stored value, never auto-detected: update it if the admin changes the setting. It applies only when the URL comes from the profile: with `--url` or `REDMINE_URL` pointing elsewhere it is `null`, even if the API key comes from a profile.
 
 ### Configuration Precedence
 
