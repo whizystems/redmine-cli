@@ -288,7 +288,7 @@ Use these to turn the numeric IDs in issue journal details (e.g. `status_id: 5 â
 - `--to <YYYY-MM-DD>` - Filter to date
 - `--query-id <id>` - Run a saved time-entry query (see `rdm query list --type time`); add `--project` for a project-scoped query
 - `--cf <id>=<value>` - Filter by custom field (repeatable)
-- `--group-by <field>` - Group results by: `user`, `project`, `activity`, `issue`, `spent_on`, or `cf_<id>`
+- `--group-by <field>` - Group results by: `user`, `project`, `activity`, `issue`, `spent_on`, or `cf_<id>`. Fetches every matching entry (ignores `--limit`/`--offset`); fails if more than 10,000 match, so narrow with `--from`/`--to`
 
 ### Users
 

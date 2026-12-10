@@ -95,6 +95,7 @@ pub struct TimeListArgs {
     #[arg(long = "cf", value_name = "ID=VALUE")]
     pub custom_fields: Vec<String>,
     /// Group results by field (user, project, activity, issue, spent_on, or cf_<id>).
+    /// Fetches every matching entry, ignoring --limit and --offset.
     #[arg(long)]
     pub group_by: Option<String>,
     /// Maximum number of results.
@@ -237,10 +238,29 @@ pub async fn create(
     })
 }
 
+/// Page size used when `--group-by` fetches every matching entry (Redmine's maximum).
+const GROUP_PAGE_SIZE: u32 = 100;
+
+/// Most entries `--group-by` will fetch before asking for narrower filters.
+const GROUP_MAX_ENTRIES: u32 = 10_000;
+
 /// Execute time list command.
 pub async fn list(client: &RedmineClient, args: &TimeListArgs) -> Result<TimeListResult> {
     // Parse custom field filters
     let custom_fields = parse_custom_fields(&args.custom_fields)?;
+
+    let group_by = args
+        .group_by
+        .as_deref()
+        .map(|s| {
+            GroupByField::parse(s).ok_or_else(|| {
+                AppError::validation_with_hint(
+                    format!("Invalid group-by field: '{}'", s),
+                    "Valid values: user, project, activity, issue, spent_on, cf_<id>",
+                )
+            })
+        })
+        .transpose()?;
 
     let filters = TimeEntryFilters {
         project: args.project.clone(),
@@ -253,22 +273,59 @@ pub async fn list(client: &RedmineClient, args: &TimeListArgs) -> Result<TimeLis
         limit: args.limit,
         offset: args.offset,
     };
-    let entries = client.list_time_entries(filters).await?;
 
-    // If grouping is requested, group the results
-    if let Some(group_by_str) = &args.group_by {
-        let group_by = GroupByField::parse(group_by_str).ok_or_else(|| {
-            AppError::validation_with_hint(
-                format!("Invalid group-by field: '{}'", group_by_str),
-                "Valid values: user, project, activity, issue, spent_on, cf_<id>",
-            )
-        })?;
-
-        let grouped = GroupedTimeEntries::from_entries(entries.time_entries, &group_by);
+    // Grouped totals must cover every matching entry, not one page, so fetch
+    // all pages and ignore --limit/--offset.
+    if let Some(group_by) = group_by {
+        let entries = fetch_all_time_entries(client, filters).await?;
+        let grouped = GroupedTimeEntries::from_entries(entries, &group_by);
         return Ok(TimeListResult::Grouped(grouped));
     }
 
+    let entries = client.list_time_entries(filters).await?;
     Ok(TimeListResult::List(entries))
+}
+
+/// Fetch every time entry matching `filters`, page by page.
+async fn fetch_all_time_entries(
+    client: &RedmineClient,
+    mut filters: TimeEntryFilters,
+) -> Result<Vec<TimeEntry>> {
+    filters.limit = GROUP_PAGE_SIZE;
+    filters.offset = 0;
+    let mut all = Vec::new();
+    let too_many = |count: u32| {
+        AppError::validation_with_hint(
+            format!(
+                "--group-by would need {} time entries (limit {})",
+                count, GROUP_MAX_ENTRIES
+            ),
+            "Narrow the range with --from/--to, --project, --user or --issue",
+        )
+    };
+    loop {
+        let page = client.list_time_entries(filters.clone()).await?;
+        if let Some(total) = page.total_count {
+            if total > GROUP_MAX_ENTRIES {
+                return Err(too_many(total));
+            }
+        }
+        let fetched = page.time_entries.len() as u32;
+        all.extend(page.time_entries);
+        filters.offset += fetched;
+        if filters.offset > GROUP_MAX_ENTRIES {
+            return Err(too_many(filters.offset));
+        }
+        // Without total_count, keep going until a short (or empty) page.
+        let done = match page.total_count {
+            Some(total) => filters.offset >= total,
+            None => fetched < GROUP_PAGE_SIZE,
+        };
+        if fetched == 0 || done {
+            break;
+        }
+    }
+    Ok(all)
 }
 
 /// Result of time list command - either grouped or ungrouped.
@@ -288,7 +345,10 @@ impl TimeListResult {
                 list.limit.unwrap_or(25),
                 list.offset.unwrap_or(0),
             ),
-            TimeListResult::Grouped(grouped) => Meta::paginated(grouped.total_count, 0, 0),
+            TimeListResult::Grouped(grouped) => Meta {
+                total_count: Some(grouped.total_count),
+                ..Meta::default()
+            },
         }
     }
 }
