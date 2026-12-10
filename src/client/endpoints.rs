@@ -293,14 +293,18 @@ impl RedmineClient {
     }
 
     /// Get a project by ID or identifier.
-    pub async fn get_project(&self, id_or_identifier: &str) -> Result<Project> {
+    /// `include` holds Redmine `include=` names (e.g. `trackers`).
+    pub async fn get_project(&self, id_or_identifier: &str, include: &[&str]) -> Result<Project> {
         if self.dry_run {
             return Err(AppError::validation(
                 "Cannot use --dry-run with 'get' command",
             ));
         }
 
-        let path = format!("/projects/{}.json", id_or_identifier);
+        let mut path = format!("/projects/{}.json", id_or_identifier);
+        if !include.is_empty() {
+            path.push_str(&format!("?include={}", include.join(",")));
+        }
         let response = self.execute(self.request(Method::GET, &path)).await?;
         let status = response.status();
 
