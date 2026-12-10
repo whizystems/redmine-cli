@@ -1,6 +1,6 @@
 ---
 name: redmine-cli-workflows
-description: Use this skill when a task requires operational access to Redmine through the local `rdm` CLI, such as checking connectivity, reviewing or updating issues, logging or analyzing time entries, resolving project or user IDs, or working with Redmine custom fields, even if the user does not explicitly mention Redmine or the CLI.
+description: Use this skill when a task requires operational access to Redmine through the local `rdm` CLI, such as checking connectivity, reviewing, creating, closing or updating issues, reading issue history and comments, attaching or downloading files, logging time or filling a timesheet, summarizing hours per project or month, activity summaries over a period, milestones, subtasks and relations, resolving project, user, status, tracker or priority IDs, or working with Redmine custom fields, even if the user does not explicitly mention Redmine or the CLI.
 ---
 
 # Redmine CLI Workflows
@@ -12,9 +12,10 @@ Use `rdm` when the user needs Redmine operations and the local CLI is available.
 Default approach:
 
 1. Verify `rdm` exists and auth is usable.
-2. Discover IDs and valid values before mutating.
+2. Discover IDs and valid values before mutating. Most write flags take numeric IDs, not names (see [Look up IDs](#look-up-ids)).
 3. Use `--format json` when the result will drive follow-up decisions.
-4. Prefer readback after mutations when confirmation matters.
+4. Check `meta.next_offset` on lists: results stop at `--limit` (default 25) and the rest is silently missing (see [Pagination](#pagination)).
+5. Prefer readback after mutations when confirmation matters.
 
 Fast checks:
 
@@ -39,7 +40,8 @@ Use this skill when the user needs any of these:
 
 - confirm Redmine connectivity or auth
 - inspect current user or active config
-- list, get, create, or update issues
+- list, get, create, update, or close issues; read an issue's comments and change history
+- list, upload, or download issue attachments
 - filter or set an issue's target version (milestone), or list a project's versions
 - read, add, or remove issue relations (blocks, precedes, relates, ...), or set/clear a parent issue
 - list, get, create, update, delete, or group time entries
@@ -69,11 +71,14 @@ Core command groups:
 - Profiles: `profile add`, `profile set`, `profile use`, `profile list`, `profile delete`
 - Projects: `project list`, `project get`
 - Issues: `issue list`, `issue get`, `issue create`, `issue update`
+- Attachments: `issue attachment list`, `issue attachment upload`, `issue attachment download`
 - Relations: `issue relation list`, `issue relation add`, `issue relation remove`
 - Time: `time list`, `time get`, `time create`, `time update`, `time delete`, `time activities list`
 - Queries: `query list` (add `--type time` for time-entry queries)
 - Versions: `version list --project <id>`
 - Users: `user list`, `user me`
+- Lookups: `status list` (with `is_closed`), `tracker list`, `priority list`
+- MCP server: `rdm mcp` (stdio; exposes the same commands as tools, minus profile/config)
 
 Configuration precedence:
 
@@ -84,7 +89,7 @@ Configuration precedence:
 
 To read from another instance, prefer `rdm --profile <name> ...` over `profile use`, which changes shared state.
 
-Use the default (human-readable) output for summaries. Use `--format json` for selection, branching, pagination, or pipelines. This is the CLI's output format only; it says nothing about the markup Redmine renders in issue text (see [Text Formatting](#text-formatting)).
+The default output is compact Markdown, fine for reading and summarizing. Use `--format json` for selection, branching, pagination, or pipelines. This is the CLI's output format only; it says nothing about the markup Redmine renders in issue text (see [Text Formatting](#text-formatting)).
 
 ```bash
 rdm issue get --id 123
@@ -92,6 +97,24 @@ rdm issue get --id 123 --format json
 ```
 
 JSON responses use `ok`, `data`, and `meta`. Errors use `error`.
+
+### Pagination
+
+`issue list`, `time list`, `project list` and `user list` return one page: `--limit` defaults to 25 and Redmine caps it at 100. JSON `meta` has `total_count`, `limit`, `offset`, and `next_offset` (present only when more pages exist). Whenever the answer depends on the full set (counts, totals, "all my open issues", a month of hours), loop with `--limit 100 --offset <next_offset>` until `next_offset` is absent. Say so if you stop early, rather than presenting a partial list as complete.
+
+### Look up IDs
+
+`issue create` takes numeric IDs for `--project`, `--tracker`, `--status`, `--priority` and `--assigned-to`; `issue update` takes IDs for `--status`, `--tracker` and `--priority`. Resolve names first:
+
+```bash
+rdm status list        # id, name, is_closed (which statuses count as closed)
+rdm tracker list       # id, name, default status
+rdm priority list      # id, name, is_default
+rdm project get --identifier backend   # project id from its slug
+rdm user list --status active          # user ids (may need admin; otherwise read ids from existing issues)
+```
+
+Status, tracker and priority IDs are instance-specific. Look them up every session rather than assuming `5 = Closed`.
 
 ## Common Workflows
 
@@ -120,6 +143,7 @@ rdm project list
 rdm project get --id 1
 rdm project get --identifier backend
 rdm project get --id 1 --include trackers,issue_custom_fields   # what the project accepts
+# also: issue_categories, time_entry_activities, enabled_modules
 rdm project list --cf 7=1 -f json   # filter by a project custom field
 
 rdm user list --status active
@@ -134,7 +158,16 @@ Exact or filter-based issue lookup:
 rdm issue list --assigned-to me --status open
 rdm issue list --project backend --subject "Authentication error"
 rdm issue list --project backend --cf 5=urgent --cf 6=backend
+rdm issue list --id 120,123,140                # specific issues (closed ones included)
+rdm issue list --parent 100 --status '*'       # direct subtasks of a parent issue
+rdm issue list --assigned-to me --status closed --closed-since 2026-12-01
 ```
+
+`issue list` returns open issues only unless you pass `--status closed`, `--status '*'`, or `--id`.
+
+### Read an issue's history
+
+`rdm issue get --id 123` already includes comments and change history (`journals`), attachments, and relations; there is no separate include flag. Each journal has `user`, `created_on`, `notes` (empty for pure field changes), and `details: [{property, name, old_value, new_value}]`. Details carry raw IDs (`status_id: 1 → 2`); translate them with `status list`, `tracker list`, `priority list` instead of printing bare numbers.
 
 Text search:
 
@@ -209,21 +242,48 @@ rdm issue create \
   --assigned-to 5
 ```
 
+`issue create` also takes `--status`, `--start-date`, `--due-date`, `--estimated-hours`, `--parent`, and `--cf`.
+
 ```bash
 rdm issue update --id 123 --status 3 --done-ratio 50 --notes "Halfway done"
 
 # Change tracker (must be enabled for the issue's project)
 rdm issue update --id 123 --tracker 2
+
+# Clear fields
+rdm issue update --id 123 --due-date none --start-date none --assigned-to none
 ```
+
+### Close or resolve an issue
+
+There is no `close` command; set a status whose `is_closed` is `true`:
+
+1. `rdm status list -f json`, then pick the closed status that matches the intent. Status names and which ones count as closed differ per instance; if several fit and the user didn't say, ask.
+2. `rdm issue update --id 123 --status <id> --notes "Why it's closed"` (preview with `--dry-run` if unsure).
+3. Read back with `rdm issue get --id 123` and confirm `status` and `closed_on`. Redmine workflows can reject a transition (422) for your role; report that rather than trying other statuses.
+
+### Attachments
+
+```bash
+rdm issue attachment list --issue-id 123
+rdm issue attachment upload --issue-id 123 --file ./logs/error.log --description "Error log"
+rdm issue attachment upload --issue-id 123 --file ./out.txt --filename crash-2026-12-10.txt
+rdm issue attachment download --id 789 --output ./downloads/
+```
+
+Upload attaches a local file to an existing issue; `--filename` overrides the stored name. Download writes to the current directory under the attachment's filename unless `--output` is given. Attachment commands don't support `--dry-run`, so confirm the target issue before uploading.
 
 ### Log or update time
 
 ```bash
 rdm time create --issue 123 --hours 2.5 --activity Development --comment "Implemented feature X"
-rdm time create --project 1 --hours 1.0 --activity Meeting --comment "Sprint planning"
+rdm time create --project 1 --hours 1.0 --activity Meeting --comment "Planning"
+rdm time create --issue 123 --hours 3 --activity Development --spent-on 2026-12-08 --comment "Backfill"
 ```
 
-If the activity is uncertain:
+`--spent-on` defaults to today; pass it whenever the user means another day ("yesterday", "Monday", a timesheet). `--user <id>` logs for someone else and needs admin rights.
+
+Activity names (Development, Meeting, ...) are configured per instance and can differ per project. If unsure:
 
 ```bash
 rdm time activities list
@@ -237,9 +297,13 @@ rdm time delete --id 456
 ### Summaries and grouping
 
 ```bash
-rdm time list --user me --from 2024-01-01 --to 2024-01-31
 rdm time list --user me --from 2024-01-01 --to 2024-01-31 --group-by project
+rdm time list --user me --from 2024-01-01 --to 2024-01-31 --group-by project -f json
 ```
+
+`--group-by` fetches every matching entry and ignores `--limit`/`--offset`; JSON has `total_hours`, `total_count`, and per-group `subtotal`. Over 10,000 matching entries it fails with a validation error, so narrow with `--from`/`--to`, `--project`, or `--user`.
+
+Before rdm 0.2.20 (`rdm --version`), `--group-by` grouped only the fetched page (at most 100 entries) without saying so. On those versions, page through ungrouped JSON and sum `hours` per group yourself.
 
 Supported `--group-by` values:
 
@@ -249,6 +313,16 @@ Supported `--group-by` values:
 - `issue`
 - `spent_on`
 - `cf_<id>`
+
+### Activity over a period
+
+```bash
+rdm issue list --assigned-to me --status '*' --updated-since 2026-12-03 --sort updated_on:desc -f json
+rdm issue list --assigned-to me --status closed --closed-since 2026-12-03 -f json
+rdm time list --user me --from 2026-12-03 --to 2026-12-10 --limit 100 -f json
+```
+
+Building blocks for any "what happened since X" summary: issues changed, issues closed, and hours logged. Page each list fully before counting or totaling. Shape the summary the way the user asks; teams report differently.
 
 ## Text Formatting
 
@@ -283,7 +357,7 @@ Use repeatable `--cf <id>=<value>` arguments for:
 - time grouping by `cf_<id>`
 - project filtering (`project list --cf`)
 
-`project get` returns project custom fields (`custom_fields: [{id, name, value}]`), so read project metadata such as billability from there instead of calling the REST API directly.
+`project get` returns project custom fields (`custom_fields: [{id, name, value}]`), so read project-level metadata from there instead of calling the REST API directly.
 
 To see which issue custom fields and trackers a project accepts before `issue create --cf`, use `rdm project get --id <id> --include trackers,issue_custom_fields -f json`. The entries are `{id, name}` only: required-ness and allowed values aren't exposed to non-admins. A 422 on create/update lists every rejected field (e.g. "Department cannot be blank"), so fill those in and retry.
 
@@ -321,6 +395,8 @@ Prefer:
 - `rdm issue list --format json` before `rdm issue get` when selecting one item from many
 - `rdm time activities list` before `rdm time create` if activity naming is uncertain
 - `rdm me` or `rdm user me` before using `me` in filters or assignments
+- `rdm status list` before setting or interpreting a status ID
+- for bulk writes (several issues or time entries): `--dry-run` each, show the user the plan, then apply and read back
 
 Use `--dry-run` to preview write requests (create, update, delete, relation add/remove). It sends nothing and exits `0`: the default output prints `DRY RUN: <METHOD> <path> (no request sent)` and the body; JSON returns a success envelope whose `data` has the fields `dry_run` (always `true`), `method`, `path` and `body` (omitted for DELETE), e.g. `{"ok": true, "data": {"dry_run": true, "method": "PUT", "path": "/issues/123.json", "body": {"issue": {"notes": "x"}}}}`. Read-only `get` commands and attachment commands refuse `--dry-run` with a validation error (exit `2`). `--dry-run` is not available in MCP mode.
 
@@ -336,6 +412,10 @@ Stable exit codes:
 
 ## Gotchas
 
+- treating the first page (25 by default) as the full result; check `meta.next_offset`
+- trusting `--group-by` totals on rdm older than 0.2.20 (one page only)
+- forgetting `--spent-on` when logging time for a day other than today
+- expecting closed issues from `issue list` without `--status closed` or `--status '*'`
 - updating an issue before resolving the correct issue ID
 - guessing project IDs, user IDs, status IDs, tracker IDs, priority IDs, activity IDs, or custom-field IDs
 - using the default (human-readable) output when exact downstream parsing is required
