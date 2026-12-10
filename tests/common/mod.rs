@@ -512,3 +512,26 @@ pub fn mock_issue_create_with_parent(parent: u32) -> Mock {
             }
         })))
 }
+
+/// Create a mock for `project get` with `include=trackers,issue_custom_fields`.
+pub fn mock_project_get_with_includes() -> Mock {
+    Mock::given(method("GET"))
+        .and(path("/projects/test-project.json"))
+        .and(query_param("include", "trackers,issue_custom_fields"))
+        .and(header("X-Redmine-API-Key", "test-api-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "project": {
+                "id": 1,
+                "name": "Test Project",
+                "identifier": "test-project",
+                "status": 1,
+                "trackers": [
+                    {"id": 1, "name": "Bug"},
+                    {"id": 2, "name": "Feature"}
+                ],
+                "issue_custom_fields": [
+                    {"id": 12, "name": "Department"}
+                ]
+            }
+        })))
+}

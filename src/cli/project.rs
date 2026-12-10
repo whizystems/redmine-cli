@@ -37,7 +37,25 @@ pub struct ProjectGetArgs {
     /// Project identifier (slug).
     #[arg(long, conflicts_with = "id")]
     pub identifier: Option<String>,
+    /// Embed extra project data (comma-separated or repeatable): trackers,
+    /// issue_custom_fields, issue_categories, time_entry_activities, enabled_modules.
+    #[arg(
+        long,
+        value_name = "NAME",
+        value_delimiter = ',',
+        value_parser = PROJECT_INCLUDES
+    )]
+    pub include: Vec<String>,
 }
+
+/// Values accepted by `project get --include` (Redmine `include=` names).
+pub const PROJECT_INCLUDES: [&str; 5] = [
+    "trackers",
+    "issue_custom_fields",
+    "issue_categories",
+    "time_entry_activities",
+    "enabled_modules",
+];
 
 /// Execute project list command.
 pub async fn list(client: &RedmineClient, args: &ProjectListArgs) -> Result<ProjectList> {
@@ -60,5 +78,11 @@ pub async fn get(client: &RedmineClient, args: &ProjectGetArgs) -> Result<Projec
         ));
     };
 
-    client.get_project(&id_or_identifier).await
+    let mut include: Vec<&str> = Vec::new();
+    for name in &args.include {
+        if !include.contains(&name.as_str()) {
+            include.push(name);
+        }
+    }
+    client.get_project(&id_or_identifier, &include).await
 }

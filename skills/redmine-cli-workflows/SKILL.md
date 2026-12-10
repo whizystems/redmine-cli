@@ -119,6 +119,7 @@ rdm ping
 rdm project list
 rdm project get --id 1
 rdm project get --identifier backend
+rdm project get --id 1 --include trackers,issue_custom_fields   # what the project accepts
 rdm project list --cf 7=1 -f json   # filter by a project custom field
 
 rdm user list --status active
@@ -283,6 +284,8 @@ Use repeatable `--cf <id>=<value>` arguments for:
 - project filtering (`project list --cf`)
 
 `project get` returns project custom fields (`custom_fields: [{id, name, value}]`), so read project metadata such as billability from there instead of calling the REST API directly.
+
+To see which issue custom fields and trackers a project accepts before `issue create --cf`, use `rdm project get --id <id> --include trackers,issue_custom_fields -f json`. The entries are `{id, name}` only: required-ness and allowed values aren't exposed to non-admins. A 422 on create/update lists every rejected field (e.g. "Department cannot be blank"), so fill those in and retry.
 
 Examples:
 

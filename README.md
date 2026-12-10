@@ -185,6 +185,9 @@ rdm time create --issue 123 --hours 2.5 --activity Development --comment "Implem
 
 `rdm project get` shows the project's custom fields (a `### Custom Fields` table in markdown, `custom_fields: [{id, name, value}]` in JSON; omitted when the project has none). `rdm project list -f json` carries `custom_fields` per project too.
 
+**Project get options:**
+- `--include <names>` - Embed project-scoped data, comma-separated or repeatable: `trackers`, `issue_custom_fields`, `issue_categories`, `time_entry_activities`, `enabled_modules`. Each appears in JSON `data` as `[{id, name}]` and as a table in markdown. Unknown names exit with code 2.
+
 **Project list filters:**
 - `--cf <id>=<value>` - Filter by project custom field (repeatable; the field must be marked "Used as a filter", Redmine 4.1+)
 

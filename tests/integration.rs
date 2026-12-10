@@ -1476,3 +1476,95 @@ async fn test_issue_closed_on_in_get_and_list() {
     assert!(issues[1]["closed_on"].is_null());
     assert!(issues[1].as_object().unwrap().contains_key("closed_on"));
 }
+
+// ============================================================================
+// project get --include (issue #49)
+// ============================================================================
+
+#[tokio::test]
+async fn test_project_get_include_json() {
+    let server = start_mock_server().await;
+    mock_project_get_with_includes().mount(&server).await;
+
+    let json = json_stdout(rdm(&server).args([
+        "--format",
+        "json",
+        "project",
+        "get",
+        "--identifier",
+        "test-project",
+        "--include",
+        "trackers,issue_custom_fields",
+    ]));
+    assert_eq!(json["data"]["trackers"][1]["name"], "Feature");
+    assert_eq!(json["data"]["issue_custom_fields"][0]["id"], 12);
+    assert!(json["data"].get("time_entry_activities").is_none());
+}
+
+#[tokio::test]
+async fn test_project_get_include_markdown_repeatable_and_deduped() {
+    let server = start_mock_server().await;
+    mock_project_get_with_includes().mount(&server).await;
+
+    rdm(&server)
+        .args(["project", "get", "--identifier", "test-project"])
+        .args([
+            "--include",
+            "trackers",
+            "--include",
+            "issue_custom_fields,trackers",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("### Trackers"))
+        .stdout(predicate::str::contains("Feature"))
+        .stdout(predicate::str::contains("### Issue Custom Fields"))
+        .stdout(predicate::str::contains("Department"));
+}
+
+#[tokio::test]
+async fn test_project_get_without_include_sends_no_query() {
+    let server = start_mock_server().await;
+    mock_project_get().mount(&server).await;
+
+    rdm(&server)
+        .args(["project", "get", "--identifier", "test-project"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("### Trackers").not());
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests[0].url.query(), None);
+}
+
+#[tokio::test]
+async fn test_project_get_include_rejects_unknown_name() {
+    let server = start_mock_server().await;
+
+    rdm(&server)
+        .args(["project", "get", "--id", "1", "--include", "bogus"])
+        .assert()
+        .code(2);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_issue_create_reports_every_validation_error() {
+    let server = start_mock_server().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/issues.json"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(422).set_body_json(serde_json::json!({
+                "errors": ["Department cannot be blank", "Due date cannot be blank"]
+            })),
+        )
+        .mount(&server)
+        .await;
+
+    rdm(&server)
+        .args(["issue", "create", "--project", "1", "--subject", "x"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Department cannot be blank"))
+        .stderr(predicate::str::contains("Due date cannot be blank"));
+}

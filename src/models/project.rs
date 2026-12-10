@@ -14,6 +14,13 @@ pub struct ProjectRef {
     pub name: String,
 }
 
+/// `{id, name}` entry embedded via `project get --include`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NamedEntry {
+    pub id: u32,
+    pub name: String,
+}
+
 /// Project from Redmine API.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
@@ -35,6 +42,38 @@ pub struct Project {
     /// Project custom fields (omitted from output when Redmine returns none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_fields: Option<Vec<CustomField>>,
+    /// Trackers enabled on the project (`include=trackers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trackers: Option<Vec<NamedEntry>>,
+    /// Issue custom fields enabled on the project (`include=issue_custom_fields`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_custom_fields: Option<Vec<NamedEntry>>,
+    /// Issue categories (`include=issue_categories`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_categories: Option<Vec<NamedEntry>>,
+    /// Time entry activities (`include=time_entry_activities`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_entry_activities: Option<Vec<NamedEntry>>,
+    /// Enabled modules (`include=enabled_modules`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_modules: Option<Vec<NamedEntry>>,
+}
+
+/// Render an included `{id, name}` list as a markdown section.
+fn push_named_section(output: &mut String, title: &str, entries: &Option<Vec<NamedEntry>>) {
+    let Some(entries) = entries else {
+        return;
+    };
+    output.push_str(&format!("\n### {}\n\n", title));
+    if entries.is_empty() {
+        output.push_str("*None*\n");
+        return;
+    }
+    let rows: Vec<Vec<String>> = entries
+        .iter()
+        .map(|e| vec![e.id.to_string(), e.name.clone()])
+        .collect();
+    output.push_str(&markdown_table(&["ID", "Name"], rows));
 }
 
 /// List of projects from API.
@@ -112,6 +151,20 @@ impl MarkdownOutput for Project {
                 output.push_str(&markdown_table(headers, rows));
             }
         }
+
+        push_named_section(&mut output, "Trackers", &self.trackers);
+        push_named_section(
+            &mut output,
+            "Issue Custom Fields",
+            &self.issue_custom_fields,
+        );
+        push_named_section(&mut output, "Issue Categories", &self.issue_categories);
+        push_named_section(
+            &mut output,
+            "Time Entry Activities",
+            &self.time_entry_activities,
+        );
+        push_named_section(&mut output, "Enabled Modules", &self.enabled_modules);
 
         if let Some(desc) = &self.description {
             if !desc.is_empty() {
