@@ -294,22 +294,34 @@ async fn fetch_all_time_entries(
     filters.limit = GROUP_PAGE_SIZE;
     filters.offset = 0;
     let mut all = Vec::new();
+    let too_many = |count: u32| {
+        AppError::validation_with_hint(
+            format!(
+                "--group-by would need {} time entries (limit {})",
+                count, GROUP_MAX_ENTRIES
+            ),
+            "Narrow the range with --from/--to, --project, --user or --issue",
+        )
+    };
     loop {
         let page = client.list_time_entries(filters.clone()).await?;
-        let total = page.total_count.unwrap_or(0);
-        if total > GROUP_MAX_ENTRIES {
-            return Err(AppError::validation_with_hint(
-                format!(
-                    "--group-by would need {} time entries (limit {})",
-                    total, GROUP_MAX_ENTRIES
-                ),
-                "Narrow the range with --from/--to, --project, --user or --issue",
-            ));
+        if let Some(total) = page.total_count {
+            if total > GROUP_MAX_ENTRIES {
+                return Err(too_many(total));
+            }
         }
         let fetched = page.time_entries.len() as u32;
         all.extend(page.time_entries);
         filters.offset += fetched;
-        if fetched == 0 || filters.offset >= total {
+        if filters.offset > GROUP_MAX_ENTRIES {
+            return Err(too_many(filters.offset));
+        }
+        // Without total_count, keep going until a short (or empty) page.
+        let done = match page.total_count {
+            Some(total) => filters.offset >= total,
+            None => fetched < GROUP_PAGE_SIZE,
+        };
+        if fetched == 0 || done {
             break;
         }
     }

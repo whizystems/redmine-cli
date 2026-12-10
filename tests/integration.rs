@@ -1623,3 +1623,55 @@ async fn test_time_list_group_by_fetches_all_pages() {
     assert_eq!(json["meta"]["total_count"], 101);
     assert!(json["meta"].get("next_offset").is_none());
 }
+
+#[tokio::test]
+async fn test_time_list_group_by_pages_without_total_count() {
+    // Without total_count, keep paging until a short page instead of stopping early.
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::Mock;
+
+    let server = start_mock_server().await;
+    let entry = |id: u32| {
+        serde_json::json!({
+            "id": id,
+            "hours": 1.0,
+            "comments": "",
+            "spent_on": "2024-01-15",
+            "activity": {"id": 1, "name": "Development"},
+            "user": {"id": 1, "name": "Test User"},
+            "project": {"id": 1, "name": "Alpha"}
+        })
+    };
+    let page1: Vec<_> = (0..100).map(entry).collect();
+    Mock::given(method("GET"))
+        .and(path("/time_entries.json"))
+        .and(query_param("offset", "0"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "time_entries": page1 })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/time_entries.json"))
+        .and(query_param("offset", "100"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "time_entries": [entry(100), entry(101)] })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut cmd = get_binary();
+    cmd.env("APPDATA", std::env::temp_dir())
+        .env("LOCALAPPDATA", std::env::temp_dir())
+        .args(["--url", &server.uri(), "--api-key", "test-api-key"])
+        .args(["--format", "json"])
+        .args(["time", "list", "--group-by", "project"]);
+
+    let output = cmd.assert().success().get_output().stdout.clone();
+    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(json["data"]["total_count"], 102);
+    assert_eq!(json["data"]["total_hours"], 102.0);
+}
